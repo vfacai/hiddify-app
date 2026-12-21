@@ -14,7 +14,7 @@ import 'package:hiddify/features/profile/model/profile_entity.dart';
 
 class MemberPage {
   // 启动时调用：远程配置成功才显示原版 Hiddify 页面。
-  static Widget memberName001({required Widget child}) {
+  static Widget startupGate({required Widget child}) {
     return MemberStartupGate(child: child);
   }
 
@@ -22,33 +22,33 @@ class MemberPage {
 // 远程配置模块
 // ============================================================
 
-static String memberName002 = '';
-static String memberName003 = '';
+static String autoProfilesUrl = '';
+static String manualProfileUrl = '';
 
-static List<String> memberName004 = [ '关键词1', '关键词2', '关键词3', ]; 
-static List<String> memberName005 = [ '关键词1', '关键词2', '关键词3', ];
+static List<String> autoDeleteTitleKeywords = [ '关键词1', '关键词2', '关键词3', ]; 
+static List<String> autoDeleteUrlKeywords = [ '关键词1', '关键词2', '关键词3', ];
 
 
 // 域名替换规则
-static List<String> memberName006 = [];
+static List<String> domainReplacementRules = [];
 
 
 // ============================================================
 // 获取远程配置
 // ============================================================
 
-static Future<bool> memberName007() async {
+static Future<bool> fetchRemoteConfig() async {
 
   // 获取当前年份并进行 Base64 编码
-  final memberName008 = DateTime.now().year.toString();
+  final currentYear = DateTime.now().year.toString();
 
-  final memberName009 = base64Encode(
-    utf8.encode(memberName008),
+  final encodedYear = base64Encode(
+    utf8.encode(currentYear),
   ).replaceAll('=', '').toLowerCase();
 
 
   // 生成候选域名
-  const memberName010 = [
+  const domainSuffixes = [
     '.com',
     '.xyz',
     '.top',
@@ -56,73 +56,73 @@ static Future<bool> memberName007() async {
     '.website',
   ];
 
-  final memberName011 = memberName010
-      .map((memberName012) => '$memberName009$memberName012')
+  final candidateDomains = domainSuffixes
+      .map((suffix) => '$encodedYear$suffix')
       .toList();
 
-  debugPrint('配置候选域名：$memberName011');
+  debugPrint('配置候选域名：$candidateDomains');
 
 
   // 并发探测所有候选域名
-  final memberName013 = await Future.wait(
-    memberName011.map(memberName014),
+  final probeResults = await Future.wait(
+    candidateDomains.map(probeRemoteDomain),
   );
 
 
   // 筛选有效域名，并按照响应速度排序
-  final memberName015 = memberName013
+  final validDomains = probeResults
       .whereType<Map<String, dynamic>>()
       .toList()
     ..sort(
-      (memberName016, memberName017) => (memberName016['响应时间'] as int)
-          .compareTo(memberName017['响应时间'] as int),
+      (left, right) => (left['响应时间'] as int)
+          .compareTo(right['响应时间'] as int),
     );
 
 
   // 保留原代码中的本地测试地址
-  memberName015.insert(0, {
+  validDomains.insert(0, {
     '配置地址': 'http://127.0.0.1',
     '响应时间': 0,
   });
 
 
-  if (memberName015.isEmpty) {
+  if (validDomains.isEmpty) {
     debugPrint('没有找到有效配置域名');
     return false;
   }
 
 
   // 按照响应速度依次获取 config.txt
-  for (final memberName018 in memberName015) {
+  for (final domainInfo in validDomains) {
 
-    final memberName019 = memberName018['配置地址'] as String;
+    final configUrl = domainInfo['配置地址'] as String;
 
-    final memberName020 = '$memberName019/config.txt';
+    final configFileUrl = '$configUrl/config.txt';
 
-    debugPrint('正在获取配置：$memberName020');
-
-
-    final memberName021 = await memberName022(memberName020);
-
-    if (memberName021 == null) continue;
+    debugPrint('正在获取配置：$configFileUrl');
 
 
-    final memberName023 = memberName021['状态码'] as int;
+    final requestResult = await requestRemoteText(configFileUrl);
 
-    final memberName024 = memberName021['内容'] as String;
+    if (requestResult == null) continue;
 
-    if (memberName023 != 200) continue;
+
+    final statusCode = requestResult['状态码'] as int;
+
+    final configContent = requestResult['内容'] as String;
+
+    if (statusCode != 200) continue;
 
 
     // 解析配置文件
-    memberName025(memberName024);
+    parseRemoteConfig(configContent);
 
 
-    debugPrint('远程配置获取成功：$memberName020');
+    debugPrint('远程配置获取成功：$configFileUrl');
 
-    debugPrint('自动链接：$memberName002');
-    debugPrint('手动链接：$memberName003');
-    debugPrint('域名替换规则：$memberName006');
+    debugPrint('自动链接：$autoProfilesUrl');
+    debugPrint('手动链接：$manualProfileUrl');
+    debugPrint('域名替换规则：$domainReplacementRules');
 
     return true;
   }
@@ -137,26 +137,26 @@ static Future<bool> memberName007() async {
 // 请求远程文本
 // ============================================================
 
-static Future<Map<String, dynamic>?> memberName022(
-  String memberName026,
+static Future<Map<String, dynamic>?> requestRemoteText(
+  String requestUrl,
 ) async {
 
-  final memberName027 = HttpClient()
+  final httpClient = HttpClient()
     ..connectionTimeout = const Duration(seconds: 8);
 
   try {
 
-    final memberName028 = await memberName027
-        .getUrl(Uri.parse(memberName026))
+    final request = await httpClient
+        .getUrl(Uri.parse(requestUrl))
         .timeout(const Duration(seconds: 8));
 
 
-    final memberName029 = await memberName028
+    final response = await request
         .close()
         .timeout(const Duration(seconds: 8));
 
 
-    final memberName030 = await memberName029
+    final responseBody = await response
         .transform(
           const Utf8Decoder(allowMalformed: true),
         )
@@ -165,19 +165,19 @@ static Future<Map<String, dynamic>?> memberName022(
 
 
     return {
-      '状态码': memberName029.statusCode,
-      '内容': memberName030,
+      '状态码': response.statusCode,
+      '内容': responseBody,
     };
 
-  } catch (memberName031) {
+  } catch (error) {
 
-    debugPrint('请求失败：$memberName026，$memberName031');
+    debugPrint('请求失败：$requestUrl，$error');
 
     return null;
 
   } finally {
 
-    memberName027.close(force: true);
+    httpClient.close(force: true);
 
   }
 }
@@ -188,53 +188,53 @@ static Future<Map<String, dynamic>?> memberName022(
 // HTTPS 优先，失败后尝试 HTTP
 // ============================================================
 
-static Future<Map<String, dynamic>?> memberName014(
-  String memberName032,
+static Future<Map<String, dynamic>?> probeRemoteDomain(
+  String domain,
 ) async {
 
-  final memberName033 = Stopwatch()..start();
+  final stopwatch = Stopwatch()..start();
 
 
-  for (final memberName034 in ['https', 'http']) {
+  for (final scheme in ['https', 'http']) {
 
-    final memberName019 = '$memberName034://$memberName032';
+    final configUrl = '$scheme://$domain';
 
-    final memberName021 = await memberName022('$memberName019/');
+    final requestResult = await requestRemoteText('$configUrl/');
 
-    if (memberName021 == null) continue;
+    if (requestResult == null) continue;
 
 
-    final memberName023 = memberName021['状态码'] as int;
+    final statusCode = requestResult['状态码'] as int;
 
-    final memberName030 = memberName021['内容'] as String;
+    final responseBody = requestResult['内容'] as String;
 
 
     // 检查是否包含 <ok>...</ok>
-    final memberName035 = RegExp(
+    final hasValidMarker = RegExp(
       r'<ok>[\s\S]*?</ok>',
-    ).hasMatch(memberName030);
+    ).hasMatch(responseBody);
 
 
-    if (memberName023 == 200 && memberName035) {
+    if (statusCode == 200 && hasValidMarker) {
 
-      memberName033.stop();
+      stopwatch.stop();
 
       debugPrint(
-        '有效域名：$memberName019，响应时间：${计时器.elapsedMilliseconds}ms',
+        '有效域名：$configUrl，响应时间：${计时器.elapsedMilliseconds}ms',
       );
 
 
       return {
-        '配置地址': memberName019,
-        '响应时间': memberName033.elapsedMilliseconds,
+        '配置地址': configUrl,
+        '响应时间': stopwatch.elapsedMilliseconds,
       };
     }
   }
 
 
-  memberName033.stop();
+  stopwatch.stop();
 
-  debugPrint('域名无效：$memberName032');
+  debugPrint('域名无效：$domain');
 
   return null;
 }
@@ -244,17 +244,17 @@ static Future<Map<String, dynamic>?> memberName014(
 // 获取指定配置区块
 // ============================================================
 
-static String memberName036(
-  String memberName024,
-  String memberName037,
+static String getConfigSection(
+  String configContent,
+  String sectionName,
 ) {
 
-  final memberName038 = RegExp(
-    '<$memberName037>([\\s\\S]*?)</$memberName037>',
-  ).firstMatch(memberName024);
+  final match = RegExp(
+    '<$sectionName>([\\s\\S]*?)</$sectionName>',
+  ).firstMatch(configContent);
 
 
-  return memberName038?.group(1)?.trim() ?? '';
+  return match?.group(1)?.trim() ?? '';
 }
 
 
@@ -263,68 +263,68 @@ static String memberName036(
 // 目前只读取订阅链接和域名替换规则
 // ============================================================
 
-static void memberName025(
-  String memberName024,
+static void parseRemoteConfig(
+  String configContent,
 ) {
 
   // 解析 peizi：订阅链接
-  final memberName039 = memberName036(
-    memberName024,
+  final profileConfig = getConfigSection(
+    configContent,
     'peizi',
   );
 
 
-  for (final memberName040 in memberName039.split(RegExp(r'\r?\n'))) {
+  for (final configLine in profileConfig.split(RegExp(r'\r?\n'))) {
 
-    final memberName041 = memberName040.indexOf('===');
+    final separatorIndex = configLine.indexOf('===');
 
-    if (memberName041 < 0) continue;
-
-
-    final memberName042 = memberName040.substring(0, memberName041).trim();
-
-    final memberName043 = memberName040.substring(memberName041 + 3).trim();
+    if (separatorIndex < 0) continue;
 
 
-    if (memberName042 == '_autoFreeProfilesUrl') {
-      memberName002 = memberName043;
+    final configName = configLine.substring(0, separatorIndex).trim();
 
-    } else if (memberName042 == '_url') {
-      memberName003 = memberName043;
+    final configValue = configLine.substring(separatorIndex + 3).trim();
+
+
+    if (configName == '_autoFreeProfilesUrl') {
+      autoProfilesUrl = configValue;
+
+    } else if (configName == '_url') {
+      manualProfileUrl = configValue;
 
     // 自动删除订阅标题关键词
-    } else if (memberName042 == '_自动删除订阅标题关键词') {
-      memberName004 = memberName043.split('|');
+    } else if (configName == '_自动删除订阅标题关键词') {
+      autoDeleteTitleKeywords = configValue.split('|');
 
     // 自动删除订阅链接关键词
-    } else if (memberName042 == '_自动删除订阅链接关键词') {
-      memberName005 = memberName043.split('|');
+    } else if (configName == '_自动删除订阅链接关键词') {
+      autoDeleteUrlKeywords = configValue.split('|');
     }
 
   }
 
 
   // 解析 yumin：域名替换规则
-  final memberName044 = memberName036(
-    memberName024,
+  final domainConfig = getConfigSection(
+    configContent,
     'yumin',
   );
 
 
-  memberName006 = memberName044
+  domainReplacementRules = domainConfig
       .split(RegExp(r'\r?\n'))
-      .map((memberName045) => memberName045.trim())
-      .where((memberName045) => memberName045.contains('@==@'))
+      .map((rule) => rule.trim())
+      .where((rule) => rule.contains('@==@'))
       .toList();
 
 
   debugPrint('远程配置解析完成');
 
-  debugPrint('自动链接：$memberName002');
+  debugPrint('自动链接：$autoProfilesUrl');
 
-  debugPrint('手动链接：$memberName003');
+  debugPrint('手动链接：$manualProfileUrl');
 
-  debugPrint('域名替换规则：$memberName006');
+  debugPrint('域名替换规则：$domainReplacementRules');
 }
 
 
@@ -334,41 +334,41 @@ static void memberName025(
 // 不修改原始保存的订阅地址
 // ============================================================
 
-static String memberName046(
-  String memberName047,
+static String replaceSubscriptionDomain(
+  String originalUrl,
 ) {
 
-  if (memberName047.isEmpty || memberName006.isEmpty) {
-    return memberName047;
+  if (originalUrl.isEmpty || domainReplacementRules.isEmpty) {
+    return originalUrl;
   }
 
 
-  String memberName048 = memberName047;
+  String replacedUrl = originalUrl;
 
 
-  for (final memberName045 in memberName006) {
+  for (final rule in domainReplacementRules) {
 
-    final memberName049 = memberName045.split('@==@');
+    final ruleParts = rule.split('@==@');
 
-    if (memberName049.length != 2) continue;
-
-
-    final memberName050 = memberName049[0].trim();
-
-    final memberName051 = memberName049[1].trim();
+    if (ruleParts.length != 2) continue;
 
 
-    if (memberName050.isEmpty || memberName051.isEmpty) continue;
+    final oldDomain = ruleParts[0].trim();
+
+    final newDomain = ruleParts[1].trim();
 
 
-    memberName048 = memberName048.replaceAll(
-      memberName050,
-      memberName051,
+    if (oldDomain.isEmpty || newDomain.isEmpty) continue;
+
+
+    replacedUrl = replacedUrl.replaceAll(
+      oldDomain,
+      newDomain,
     );
   }
 
 
-  return memberName048;
+  return replacedUrl;
 }
 
 
@@ -393,25 +393,25 @@ static String memberName046(
 // ============================================================
 
 // 执行自动删除
-static Future<void> memberName052(WidgetRef ref) async {
-  final memberName053 = await ref.read(profileRepositoryProvider).requireValue
+static Future<void> autoDeleteMatchingSubscriptions(WidgetRef ref) async {
+  final profilesResult = await ref.read(profileRepositoryProvider).requireValue
       .watchAll()
       .first;
 
-  for (final memberName054 in memberName053.getOrElse((_) => [])) {
-    if (memberName054 is! RemoteProfileEntity) continue;
+  for (final profile in profilesResult.getOrElse((_) => [])) {
+    if (profile is! RemoteProfileEntity) continue;
 
-    final memberName055 = memberName004.any(
-      (memberName056) => memberName056.isNotEmpty && memberName054.name.toLowerCase().contains(memberName056.toLowerCase()),
+    final titleMatches = autoDeleteTitleKeywords.any(
+      (keyword) => keyword.isNotEmpty && profile.name.toLowerCase().contains(keyword.toLowerCase()),
     );
 
-    final memberName057 = memberName005.any(
-      (memberName056) => memberName056.isNotEmpty && memberName054.url.toLowerCase().contains(memberName056.toLowerCase()),
+    final urlMatches = autoDeleteUrlKeywords.any(
+      (keyword) => keyword.isNotEmpty && profile.url.toLowerCase().contains(keyword.toLowerCase()),
     );
 
-    if (memberName055 || memberName057) {
+    if (titleMatches || urlMatches) {
       await ref.read(profileRepositoryProvider).requireValue
-          .deleteById(memberName054.id, memberName054.active)
+          .deleteById(profile.id, profile.active)
           .run();
     }
   }
@@ -433,43 +433,43 @@ class MemberStartupGate extends ConsumerStatefulWidget {
 }
 
 class _MemberStartupGateState extends ConsumerState<MemberStartupGate> {
-  bool _memberName058 = false;
-  bool _memberName059 = false;
-  bool _memberName060 = true;
+  bool __initialized = false;
+  bool __initializationFailed = false;
+  bool __isChinese = true;
 
   @override
   void initState() {
     super.initState();
     // 等首帧绘制后再请求远程配置，确保用户能看到初始化动画。
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _memberName061();
+      __initialize();
     });
   }
 
-  Future<void> _memberName061() async {
-    _memberName060 = ref.read(localePreferencesProvider).name.startsWith('zh');
+  Future<void> __initialize() async {
+    __isChinese = ref.read(localePreferencesProvider).name.startsWith('zh');
 
-    var memberName062 = false;
+    var success = false;
     try {
-      memberName062 = await MemberPage.memberName007();
-    } catch (memberName031, memberName063) {
-      debugPrint('会员初始化失败：$memberName031\n$memberName063');
+      success = await MemberPage.fetchRemoteConfig();
+    } catch (error, stackTrace) {
+      debugPrint('会员初始化失败：$error\n$stackTrace');
     }
 
     if (!mounted) return;
     setState(() {
-      _memberName058 = memberName062;
-      _memberName059 = !memberName062;
+      __initialized = success;
+      __initializationFailed = !success;
     });
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_memberName058) return widget.child;
+    if (__initialized) return widget.child;
 
-    final memberName064 = _memberName059
-        ? (_memberName060 ? '初始化失败' : 'Initialization failed')
-        : (_memberName060 ? '正在初始化……' : 'Initializing...');
+    final message = __initializationFailed
+        ? (__isChinese ? '初始化失败' : 'Initialization failed')
+        : (__isChinese ? '正在初始化……' : 'Initializing...');
 
     return MaterialApp(
       debugShowCheckedModeBanner: false,
@@ -478,9 +478,9 @@ class _MemberStartupGateState extends ConsumerState<MemberStartupGate> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (!_memberName059) const CircularProgressIndicator(),
+              if (!__initializationFailed) const CircularProgressIndicator(),
               const SizedBox(height: 20),
-              Text(memberName064),
+              Text(message),
             ],
           ),
         ),

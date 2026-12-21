@@ -36,7 +36,7 @@ static String autoProfilesUrl = '';
 static String manualProfileUrl = '';
 
   // 远程配置控制个人中心入口；没有配置项时默认隐藏。
-  static bool showMemberCenter = true;
+  static bool showMemberCenter = false;
   static final StreamController<bool> _memberCenterVisibilityController =
       StreamController<bool>.broadcast();
 
@@ -46,7 +46,7 @@ static String manualProfileUrl = '';
   }
 
   // config.txt 本地缓存有效期（小时），可按需要修改。
-  static const int configCacheHours = 24;
+  static const int configCacheHours = 0;
 
   // 本地缓存文件名。
   static const String configCacheFileName = 'config.txt';

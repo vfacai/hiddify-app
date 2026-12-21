@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -5,6 +6,10 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_hooks/flutter_hooks.dart';
+import 'package:gap/gap.dart';
+import 'package:hiddify/features/connection/model/connection_status.dart';
+import 'package:hiddify/features/connection/notifier/connection_notifier.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:hiddify/core/localization/locale_preferences.dart';
 import 'package:hiddify/gen/translations.g.dart';
@@ -646,6 +651,88 @@ class _MemberStartupGateState extends ConsumerState<MemberStartupGate> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+
+// ============================================================
+// VPN 连接计时器
+// 放在会员模块中集中维护，首页只负责调用这个组件。
+// VPN 连接成功后开始计时；断开后停止并清零。
+// ============================================================
+
+class ConnectionDuration extends HookConsumerWidget {
+  const ConnectionDuration({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    // 只在连接状态为 Connected 时开始计时。
+    final connected = ref.watch(
+      connectionNotifierProvider.select((state) => state.value is Connected),
+    );
+
+    // 保存连接开始时间和当前时间。
+    final startedAt = useState<DateTime?>(null);
+    final currentTime = useState(DateTime.now());
+
+    // 连接状态改变时，启动或清理每秒更新的计时器。
+    useEffect(() {
+      if (!connected) {
+        startedAt.value = null;
+        currentTime.value = DateTime.now();
+        return null;
+      }
+
+      // VPN 已连接，记录开始时间。
+      final start = DateTime.now();
+      startedAt.value = start;
+      currentTime.value = start;
+
+      // 每秒刷新一次当前时间，让页面显示实时连接时长。
+      final timer = Timer.periodic(const Duration(seconds: 1), (_) {
+        currentTime.value = DateTime.now();
+      });
+
+      // 断开连接或组件销毁时，取消定时器。
+      return timer.cancel;
+    }, [connected]);
+
+    // 未连接时隐藏计时器。
+    if (!connected || startedAt.value == null) {
+      return const SizedBox.shrink();
+    }
+
+    // 计算连接持续时间，并格式化为 HH:MM:SS。
+    final elapsed = currentTime.value.difference(startedAt.value!);
+    final hours = elapsed.inHours.toString().padLeft(2, '0');
+    final minutes = (elapsed.inMinutes % 60).toString().padLeft(2, '0');
+    final seconds = (elapsed.inSeconds % 60).toString().padLeft(2, '0');
+
+    final theme = Theme.of(context);
+
+    return SizedBox(
+      height: 28,
+      child: Center(
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.schedule_rounded,
+              size: 15,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+            const Gap(6),
+            Text(
+              '$hours:$minutes:$seconds',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

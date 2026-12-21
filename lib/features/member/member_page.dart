@@ -1,6 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:hiddify/core/http_client/http_client_provider.dart';
+import 'package:hiddify/features/profile/add/model/free_profiles_model.dart';
+import 'package:hiddify/features/profile/notifier/profile_notifier.dart';
+import 'package:hiddify/features/settings/data/config_option_repository.dart';
+import 'package:hiddify/hiddifycore/generated/v2/hcore/hcore.pb.dart';
 
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -483,6 +490,149 @@ static String replaceSubscriptionDomain(
 
 
 
+
+// ============================================================
+// 自动选择并添加免费配置
+// 不显示免费配置选择页面，也不显示“没有配置”的前置提示。
+// 订阅的实际添加仍交给 Hiddify 原版 AddProfileNotifier.addManual()。
+// ============================================================
+
+static Future<bool> addAutoFreeProfile(WidgetRef ref) async {
+  final sourceUrl = autoProfilesUrl.trim();
+  if (sourceUrl.isEmpty) {
+    throw StateError('远程自动免费配置地址尚未设置');
+  }
+
+  final httpClient = ref.read(httpClientProvider);
+  final isChinese = ref.read(localePreferencesProvider).name.startsWith('zh');
+  final region = ref.read(ConfigOptions.region);
+
+  try {
+    // 获取远程免费配置列表；只替换实际请求地址，不改动保存的原始链接。
+    final response = await httpClient.get(
+      replaceSubscriptionDomain(sourceUrl),
+    );
+
+    if (response.statusCode != 200) {
+      throw Exception('免费配置列表请求失败：HTTP ${response.statusCode}');
+    }
+
+    // Dio 可能直接返回 JSON Map，也可能返回 JSON 字符串，两种情况都兼容。
+    final responseData = response.data;
+    final Map<String, dynamic> json = responseData is Map
+        ? Map<String, dynamic>.from(responseData)
+        : jsonDecode(responseData.toString()) as Map<String, dynamic>;
+
+    final rawProfiles = json['profiles'];
+    if (rawProfiles is! List) {
+      throw const FormatException('免费配置列表缺少 profiles 数据');
+    }
+
+    // 中文语言时，将远程数据中的 zh 字段复制到模型使用的 en 字段。
+    // 这样无需修改 Hiddify 原有 FreeProfile 数据模型。
+    if (isChinese) {
+      for (final item in rawProfiles) {
+        if (item is! Map) continue;
+
+        for (final key in ['title', 'consent']) {
+          final value = item[key];
+          if (value is Map &&
+              value['zh'] != null &&
+              value['zh'].toString().isNotEmpty) {
+            value['en'] = value['zh'];
+          }
+        }
+
+        final tags = item['tags'];
+        if (tags is Map && tags['zh'] is List && (tags['zh'] as List).isNotEmpty) {
+          tags['en'] = tags['zh'];
+        }
+      }
+    }
+
+    // 使用 Hiddify 原有模型解析配置列表。
+    final allProfiles = FreeProfilesModel.fromJson(json).profiles;
+
+    // 按照原有免费配置列表的规则，筛选当前地区及通用配置。
+    final profiles = allProfiles
+        .where((profile) => profile.region.contains(region.name) || profile.region.isEmpty)
+        .toList();
+
+    if (profiles.isEmpty) {
+      throw StateError('当前地区没有可用的免费配置');
+    }
+
+    // 中文语言优先选择标题或标签中包含中文的配置。
+    var candidates = profiles;
+    if (isChinese) {
+      final chineseProfiles = profiles.where((profile) {
+        final text = '${profile.title.en} ${profile.tags.en.join(' ')}';
+        return RegExp(r'[\u4e00-\u9fff]').hasMatch(text);
+      }).toList();
+
+      if (chineseProfiles.isNotEmpty) {
+        candidates = chineseProfiles;
+      }
+    }
+
+    // 优先选择标题或标签包含“免费/免費”的配置。
+    final freeProfiles = candidates.where((profile) {
+      final text = '${profile.title.en} ${profile.tags.en.join(' ')}';
+      return text.contains('免費') || text.contains('免费');
+    }).toList();
+
+    if (freeProfiles.isNotEmpty) {
+      candidates = freeProfiles;
+    }
+
+    // 多个免费配置的标题都有数字时，选择数字最小的；否则从候选项中随机选择。
+    FreeProfile selected;
+    if (freeProfiles.length > 1) {
+      final numberPattern = RegExp(r'\d+');
+      final numberedProfiles = freeProfiles
+          .where((profile) => numberPattern.hasMatch(profile.title.en))
+          .toList();
+
+      if (numberedProfiles.length == freeProfiles.length) {
+        numberedProfiles.sort((a, b) {
+          final aNumber = int.parse(numberPattern.firstMatch(a.title.en)!.group(0)!);
+          final bNumber = int.parse(numberPattern.firstMatch(b.title.en)!.group(0)!);
+          return aNumber.compareTo(bNumber);
+        });
+        selected = numberedProfiles.first;
+      } else {
+        selected = candidates[math.Random().nextInt(candidates.length)];
+      }
+    } else {
+      selected = candidates[math.Random().nextInt(candidates.length)];
+    }
+
+    // 根据配置要求设置原版 UserOverride 参数。
+    final neededFeatures = selected.neededFeatures;
+    final userOverride = UserOverride(
+      name: selected.title.en,
+      updateInterval: 12,
+      extraSecurity: neededFeatures?.contains('psiphon_over_proxies') == true
+          ? 'psiphon'
+          : neededFeatures?.contains('warp_over_proxies') == true
+              ? 'warp'
+              : null,
+      enableFragment: neededFeatures?.contains('fragment'),
+    );
+
+    // 使用 Hiddify 原版添加流程，保留订阅下载、校验、保存和激活逻辑。
+    final addNotifier = ref.read(addProfileNotifierProvider.notifier);
+    await addNotifier.addManual(
+      url: selected.sublink,
+      userOverride: userOverride,
+    );
+
+    return !ref.read(addProfileNotifierProvider).hasError;
+  } catch (error, stackTrace) {
+    debugPrint('自动添加免费配置失败：$error\n$stackTrace');
+    rethrow;
+  }
+}
 
 // ============================================================
 // 自动删除指定关键词的订阅

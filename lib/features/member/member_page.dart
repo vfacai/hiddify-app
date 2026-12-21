@@ -220,7 +220,7 @@ static Future<Map<String, dynamic>?> probeRemoteDomain(
       stopwatch.stop();
 
       debugPrint(
-        '有效域名：$configUrl，响应时间：${计时器.elapsedMilliseconds}ms',
+        '有效域名：$configUrl，响应时间：${stopwatch.elapsedMilliseconds}ms',
       );
 
 

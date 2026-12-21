@@ -4,6 +4,8 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:hiddify/core/http_client/http_client_provider.dart';
+import 'package:hiddify/core/notification/in_app_notification_controller.dart';
+import 'package:hiddify/core/router/bottom_sheets/bottom_sheets_notifier.dart';
 import 'package:hiddify/features/profile/add/model/free_profiles_model.dart';
 import 'package:hiddify/features/profile/notifier/profile_notifier.dart';
 import 'package:hiddify/features/settings/data/config_option_repository.dart';
@@ -635,6 +637,72 @@ static Future<bool> addAutoFreeProfile(WidgetRef ref) async {
 }
 
 // ============================================================
+// 一键初始化并自动添加免费配置
+// 主页只需要调用：
+// await MemberPage.initializeAndAddAutoFreeProfile(context, ref);
+// 本函数统一负责加载弹窗、动态提示、30 秒超时、错误提示和失败后的手动添加入口。
+// ============================================================
+
+static Future<bool> initializeAndAddAutoFreeProfile(
+  BuildContext context,
+  WidgetRef ref,
+) async {
+  final isChinese = ref.read(localePreferencesProvider).name.startsWith('zh');
+  Object? failure;
+
+  // 打开不可手动关闭的初始化弹窗；具体动画和动态文字由下方组件负责。
+  final dialogFuture = showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => AutoFreeProfileLoadingDialog(isChinese: isChinese),
+  );
+  // 弹窗由本函数在任务结束时主动关闭，不在这里等待用户关闭。
+  unawaited(dialogFuture);
+
+  try {
+    // 整个自动获取及添加流程最多等待 30 秒。
+    await addAutoFreeProfile(ref).timeout(
+      const Duration(seconds: 30),
+      onTimeout: () => throw TimeoutException(
+        isChinese ? '自动获取免费配置超过 30 秒，已超时。' : 'Automatic profile setup timed out after 30 seconds.',
+      ),
+    );
+  } catch (error, stackTrace) {
+    failure = error;
+    debugPrint('自动初始化免费配置失败：$error\\n$stackTrace');
+  } finally {
+    // 结束时关闭初始化弹窗。
+    if (context.mounted) {
+      final navigator = Navigator.of(context, rootNavigator: true);
+      if (navigator.canPop()) navigator.pop();
+    }
+  }
+
+  if (failure == null) {
+    return true;
+  }
+
+  // 自动添加失败或超时：显示错误提示，再打开 Hiddify 原版手动添加窗口。
+  if (!context.mounted) return false;
+
+  final errorMessage = failure is TimeoutException
+      ? (isChinese ? '自动获取免费配置超时（30 秒）。' : 'Automatic profile setup timed out (30 seconds).')
+      : (isChinese
+          ? '自动添加免费配置失败：$failure'
+          : 'Failed to add a free profile automatically: $failure');
+
+  ref.read(inAppNotificationControllerProvider).showErrorToast(errorMessage);
+
+  // 稍作延迟，避免错误提示和手动添加窗口同时出现造成视觉冲突。
+  await Future.delayed(const Duration(milliseconds: 500));
+  if (context.mounted) {
+    await ref.read(bottomSheetsNotifierProvider.notifier).showAddProfile();
+  }
+
+  return false;
+}
+
+// ============================================================
 // 自动删除指定关键词的订阅
 // ============================================================
 
@@ -663,6 +731,110 @@ static Future<void> autoDeleteMatchingSubscriptions(WidgetRef ref) async {
   }
 }
 
+}
+
+// ============================================================
+// 自动添加免费配置的加载弹窗
+// 动态切换提示文字，并显示持续转动的进度动画。
+// ============================================================
+
+class AutoFreeProfileLoadingDialog extends StatefulWidget {
+  const AutoFreeProfileLoadingDialog({
+    required this.isChinese,
+    super.key,
+  });
+
+  final bool isChinese;
+
+  @override
+  State<AutoFreeProfileLoadingDialog> createState() =>
+      _AutoFreeProfileLoadingDialogState();
+}
+
+class _AutoFreeProfileLoadingDialogState
+    extends State<AutoFreeProfileLoadingDialog> {
+  Timer? _messageTimer;
+  int _messageIndex = 0;
+
+  // 每隔几秒切换一次提示，避免初始化期间文字一直不变。
+  List<String> get _messages => widget.isChinese
+      ? const [
+          '正在获取免费配置列表……',
+          '正在筛选适合当前地区的节点……',
+          '正在添加配置并验证订阅……',
+          '马上就好，请稍候……',
+        ]
+      : const [
+          'Fetching the free profile list...',
+          'Finding profiles for your region...',
+          'Adding the profile and checking the subscription...',
+          'Almost done, please wait...',
+        ];
+
+  @override
+  void initState() {
+    super.initState();
+    _messageTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+      if (!mounted) return;
+      setState(() {
+        _messageIndex = (_messageIndex + 1) % _messages.length;
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _messageTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return Dialog(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 30),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 42,
+              height: 42,
+              child: CircularProgressIndicator(
+                strokeWidth: 3,
+                color: theme.colorScheme.primary,
+              ),
+            ),
+            const SizedBox(height: 22),
+            Text(
+              widget.isChinese ? '正在初始化配置' : 'Setting up your profile',
+              style: theme.textTheme.titleMedium,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 12),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 300),
+              child: Text(
+                _messages[_messageIndex],
+                key: ValueKey<int>(_messageIndex),
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodyMedium,
+              ),
+            ),
+            const SizedBox(height: 18),
+            SizedBox(
+              width: 150,
+              child: LinearProgressIndicator(
+                minHeight: 3,
+                borderRadius: BorderRadius.circular(8),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 // ============================================================

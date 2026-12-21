@@ -488,6 +488,8 @@ class MemberStartupGate extends ConsumerStatefulWidget {
 }
 
 class _MemberStartupGateState extends ConsumerState<MemberStartupGate> {
+  // 首先静默检查本地缓存，避免有效缓存用户看到初始化遮罩闪烁。
+  bool _checkingCache = true;
   bool _initialized = false;
   bool _initializationFailed = false;
   bool _isChinese = true;
@@ -512,13 +514,13 @@ class _MemberStartupGateState extends ConsumerState<MemberStartupGate> {
     if (!mounted) return;
 
     if (cachedConfig != null) {
-      // 只要本地有缓存，就不显示初始化遮罩。
-      // 缓存未过期：直接使用本地配置，不访问网络。
+      // 本地存在缓存时先解析；无论是否过期，都不显示初始化遮罩。
       MemberPage.parseRemoteConfig(cachedConfig.content);
 
       if (cachedConfig.isFresh) {
         debugPrint('本地 config.txt 未过期，直接使用缓存。');
         setState(() {
+          _checkingCache = false;
           _initialized = true;
         });
         return;
@@ -527,6 +529,7 @@ class _MemberStartupGateState extends ConsumerState<MemberStartupGate> {
       // 缓存已过期：先正常进入首页，再在后台更新配置。
       debugPrint('本地 config.txt 已超过有效期，后台更新配置。');
       setState(() {
+        _checkingCache = false;
         _initialized = true;
       });
 
@@ -537,6 +540,11 @@ class _MemberStartupGateState extends ConsumerState<MemberStartupGate> {
       }
       return;
     }
+
+    // 只有确认本地没有 config.txt，才结束静默检查并显示初始化遮罩。
+    setState(() {
+      _checkingCache = false;
+    });
 
     // 本地没有 config.txt，才显示初始化遮罩并请求远程配置。
     var success = false;
@@ -567,8 +575,8 @@ class _MemberStartupGateState extends ConsumerState<MemberStartupGate> {
 
   @override
   Widget build(BuildContext context) {
-    // 初始化完成后，只显示原版 Hiddify 页面
-    if (_initialized) {
+    // 静默检查本地缓存期间，以及初始化完成后，都只显示原版首页。
+    if (_checkingCache || _initialized) {
       return widget.child;
     }
 

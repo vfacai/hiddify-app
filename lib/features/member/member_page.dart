@@ -661,12 +661,15 @@ static Future<bool> initializeAndAddAutoFreeProfile(
 
   try {
     // 整个自动获取及添加流程最多等待 30 秒。
-    await addAutoFreeProfile(ref).timeout(
+    final added = await addAutoFreeProfile(ref).timeout(
       const Duration(seconds: 30),
       onTimeout: () => throw TimeoutException(
         isChinese ? '自动获取免费配置超过 30 秒，已超时。' : 'Automatic profile setup timed out after 30 seconds.',
       ),
     );
+    if (!added) {
+      throw StateError(isChinese ? '免费配置添加没有成功，请手动添加。' : 'The free profile was not added. Please add one manually.');
+    }
   } catch (error, stackTrace) {
     failure = error;
     debugPrint('自动初始化免费配置失败：$error\\n$stackTrace');

@@ -17,6 +17,7 @@ import 'package:hiddify/features/intro/widget/intro_page.dart';
 import 'package:hiddify/features/kill_switch/widget/kill_switch_page.dart';
 import 'package:hiddify/features/leak_test/widget/leak_test_page.dart';
 import 'package:hiddify/features/log/overview/logs_page.dart';
+import 'package:hiddify/features/member/member_page.dart';
 import 'package:hiddify/features/network_check/widget/network_check_page.dart';
 import 'package:hiddify/features/profile/details/profile_details_page.dart';
 import 'package:hiddify/features/profile/notifier/active_profile_notifier.dart';
@@ -45,6 +46,7 @@ part 'routing_config_notifier.g.dart';
 // each branch in go router has its own focus scope
 final branchesScope = <String, FocusScopeNode>{
   'home': FocusScopeNode(),
+  'memberCenter': FocusScopeNode(),
   'profiles': FocusScopeNode(),
   'connections': FocusScopeNode(),
   'settings': FocusScopeNode(),
@@ -57,13 +59,15 @@ final loadingConfig = RoutingConfig(
   routes: <RouteBase>[GoRoute(path: '/home', builder: (context, state) => const Material())],
 );
 
-String getNameOfBranch(bool isMobileBreakpoint, bool showProfilesAction, int index) => isMobileBreakpoint
-    ? ['home', 'settings'][index]
-    : ['home', if (showProfilesAction) 'profiles', 'connections', 'settings', 'logs', 'about'][index];
+String getNameOfBranch(bool isMobileBreakpoint, bool showProfilesAction, bool showMemberCenter, int index) =>
+    isMobileBreakpoint
+        ? ['home', if (showMemberCenter) 'memberCenter', 'settings'][index]
+        : ['home', if (showMemberCenter) 'memberCenter', if (showProfilesAction) 'profiles', 'connections', 'settings', 'logs', 'about'][index];
 
-int getIndexOfBranch(bool isMobileBreakpoint, bool showProfilesAction, String name) => isMobileBreakpoint
-    ? ['home', 'settings'].indexOf(name)
-    : ['home', if (showProfilesAction) 'profiles', 'connections', 'settings', 'logs', 'about'].indexOf(name);
+int getIndexOfBranch(bool isMobileBreakpoint, bool showProfilesAction, bool showMemberCenter, String name) =>
+    isMobileBreakpoint
+        ? ['home', if (showMemberCenter) 'memberCenter', 'settings'].indexOf(name)
+        : ['home', if (showMemberCenter) 'memberCenter', if (showProfilesAction) 'profiles', 'connections', 'settings', 'logs', 'about'].indexOf(name);
 
 @Riverpod(keepAlive: true)
 class RoutingConfigNotifier extends _$RoutingConfigNotifier {
@@ -76,6 +80,8 @@ class RoutingConfigNotifier extends _$RoutingConfigNotifier {
     } else {
       showProfilesAction = ref.watch(hasAnyProfileProvider).value ?? false;
     }
+    final showMemberCenter =
+        ref.watch(memberCenterVisibilityProvider).value ?? MemberPage.showMemberCenter;
     if (isMobileBreakpoint == null) return loadingConfig;
     return RoutingConfig(
       redirect: (context, state) {
@@ -132,6 +138,7 @@ class RoutingConfigNotifier extends _$RoutingConfigNotifier {
             navigationShell: navigationShell,
             isMobileBreakpoint: isMobileBreakpoint,
             showProfilesAction: showProfilesAction,
+            showMemberCenter: showMemberCenter,
           ),
           branches: <StatefulShellBranch>[
             StatefulShellBranch(
@@ -181,6 +188,19 @@ class RoutingConfigNotifier extends _$RoutingConfigNotifier {
                 ),
               ],
             ),
+            if (showMemberCenter)
+              StatefulShellBranch(
+                routes: <GoRoute>[
+                  GoRoute(
+                    name: 'memberCenter',
+                    path: '/member-center',
+                    builder: (_, _) => FocusScope(
+                      node: branchesScope['memberCenter'],
+                      child: const MemberCenterPage(),
+                    ),
+                  ),
+                ],
+              ),
             if (showProfilesAction)
               StatefulShellBranch(
                 routes: <GoRoute>[

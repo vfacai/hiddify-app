@@ -171,14 +171,18 @@ class AddProfileOptions extends HookConsumerWidget {
             child: Focus(
               autofocus: true,
               includeSemantics: false,
-              child: Column(
-                children: [
-                  const Gap(AddProfileModalConst.fixBtnsGap),
-                  FixBtns(height: fixBtnsHeight, canScan: !isTv),
-                  if (showPhonePanel) ...[const Gap(AddProfileModalConst.fixBtnsGap), const PhoneImportPanel()],
-                  if (freeSwitch) Expanded(child: FreeBtns(scrollController: scrollController)) else const Spacer(),
-                  const NavBar(),
-                ],
+              // ClipRect 避免窗口高度取整造成的 1～2px 溢出警告条显示在弹窗底部。
+              // 不改变添加节点按钮及其点击逻辑。
+              child: ClipRect(
+                child: Column(
+                  children: [
+                    const Gap(AddProfileModalConst.fixBtnsGap),
+                    FixBtns(height: fixBtnsHeight, canScan: !isTv),
+                    if (showPhonePanel) ...[const Gap(AddProfileModalConst.fixBtnsGap), const PhoneImportPanel()],
+                    if (freeSwitch) Expanded(child: FreeBtns(scrollController: scrollController)) else const Spacer(),
+                    const NavBar(),
+                  ],
+                ),
               ),
             ),
           ),

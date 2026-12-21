@@ -7,6 +7,7 @@ import 'package:hiddify/core/router/go_router/helper/active_breakpoint_notifier.
 import 'package:hiddify/core/router/bottom_sheets/bottom_sheets_notifier.dart';
 import 'package:hiddify/features/connection/notifier/connection_notifier.dart';
 import 'package:hiddify/features/home/widget/connection_button.dart';
+import 'package:hiddify/features/member/member_page.dart';
 import 'package:hiddify/features/home/widget/local_proxy_hint.dart';
 import 'package:hiddify/features/home/widget/switch_profile_hint.dart';
 import 'package:hiddify/features/profile/notifier/active_profile_notifier.dart';
@@ -167,7 +168,7 @@ class HomePage extends HookConsumerWidget {
                                       child: Column(
                                         mainAxisSize: MainAxisSize.min,
                                         mainAxisAlignment: MainAxisAlignment.center,
-                                        children: [ConnectionButton(), ActiveProxyDelayIndicator()],
+                                        children: [ConnectionButton(), ActiveProxyDelayIndicator(), const ConnectionDuration()],
                                       ),
                                     ),
                                     ActiveProxyFooter(),

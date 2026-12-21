@@ -28,6 +28,7 @@ class MyAdaptiveLayout extends HookConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = ref.watch(translationsProvider).requireValue;
+    final isChinese = ref.watch(localePreferencesProvider).name.startsWith('zh');
     // focus switch management
     final primaryFocusHash = useState<int?>(null);
     final navScopeNode = useFocusScopeNode();
@@ -104,7 +105,7 @@ class MyAdaptiveLayout extends HookConsumerWidget {
                         node: navScopeNode,
                         child: NavigationRail(
                           extended: Breakpoint(context).isDesktop(),
-                          destinations: _navRailDests(_actions(t, showProfilesAction, isMobileBreakpoint, showMemberCenter)),
+                          destinations: _navRailDests(_actions(t, showProfilesAction, isMobileBreakpoint, showMemberCenter, isChinese)),
                           selectedIndex: navigationShell.currentIndex,
                           onDestinationSelected: (index) => _onTap(context, index),
                           trailing: Breakpoint(context).isDesktop()
@@ -132,7 +133,7 @@ class MyAdaptiveLayout extends HookConsumerWidget {
                     node: navScopeNode,
                     child: NavigationBar(
                       selectedIndex: navigationShell.currentIndex,
-                      destinations: _navDests(_actions(t, showProfilesAction, isMobileBreakpoint, showMemberCenter)),
+                      destinations: _navDests(_actions(t, showProfilesAction, isMobileBreakpoint, showMemberCenter, isChinese)),
                       onDestinationSelected: (index) => _onTap(context, index),
                     ),
                   )
@@ -153,12 +154,13 @@ class MyAdaptiveLayout extends HookConsumerWidget {
     bool showProfilesAction,
     bool isMobileBreakpoint,
     bool showMemberCenter,
+    bool isChinese,
   ) => [
     ShellRouteAction(Icons.power_settings_new_rounded, t.pages.home.title),
     if (showMemberCenter)
       ShellRouteAction(
         Icons.person_outline_rounded,
-        ref.watch(localePreferencesProvider).name.startsWith('zh') ? '个人中心' : 'Member Center',
+        isChinese ? '个人中心' : 'Member Center',
       ),
     if (showProfilesAction && !isMobileBreakpoint) ShellRouteAction(Icons.view_list_rounded, t.pages.profiles.title),
     if (!isMobileBreakpoint) ShellRouteAction(Icons.swap_vert_rounded, t.pages.connections.title),

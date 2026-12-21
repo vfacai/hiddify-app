@@ -192,7 +192,7 @@ Future<void> lazyBootstrap(WidgetsBinding widgetsBinding, Environment env) async
   runApp(
     UncontrolledProviderScope(
       container: container,
-      child: NativeSplash.cover(MemberPage.startupGate(child: const App())),
+      child: NativeSplash.cover(MemberStartupGate(child: const App())),
     ),
   );
 

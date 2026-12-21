@@ -465,25 +465,77 @@ class _MemberStartupGateState extends ConsumerState<MemberStartupGate> {
 
   @override
   Widget build(BuildContext context) {
-    if (_initialized) return widget.child;
+    // 初始化完成后，只显示原版 Hiddify 页面
+    if (_initialized) {
+      return widget.child;
+    }
 
     final message = _initializationFailed
         ? (_isChinese ? '初始化失败' : 'Initialization failed')
         : (_isChinese ? '正在初始化……' : 'Initializing...');
 
-    return MaterialApp(
-      debugShowCheckedModeBanner: false,
-      home: Scaffold(
-        body: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (!_initializationFailed) const CircularProgressIndicator(),
-              const SizedBox(height: 20),
-              Text(message),
-            ],
+    // Directionality 为 Stack 提供布局方向。
+    // 启动包装层位于原版 App 外部，因此这里需要显式提供方向。
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          // 原版 Hiddify 页面始终显示在底下
+          widget.child,
+
+          // 半透明初始化遮罩层
+          Positioned.fill(
+            child: AbsorbPointer(
+              // 初始化期间阻止用户操作底下的首页
+              child: Material(
+                color: Colors.black54,
+                child: Center(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 32,
+                      vertical: 28,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        // 初始化中显示转圈；失败时隐藏转圈
+                        if (!_initializationFailed) ...[
+                          const SizedBox(
+                            width: 34,
+                            height: 34,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 3,
+                              valueColor: AlwaysStoppedAnimation<Color>(
+                                Colors.blue,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 20),
+                        ],
+
+                        // 初始化状态文字
+                        Text(
+                          message,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Colors.black87,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
           ),
-        ),
+        ],
       ),
     );
   }

@@ -1,6 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+
 import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:hiddify/core/localization/locale_preferences.dart';
@@ -24,6 +27,50 @@ class MemberPage {
 
 static String autoProfilesUrl = '';
 static String manualProfileUrl = '';
+
+  // config.txt 本地缓存有效期（小时），可按需要修改。
+  static const int configCacheHours = 24;
+
+  // 本地缓存文件名。
+  static const String configCacheFileName = 'config.txt';
+
+  // 获取本地缓存文件。
+  static Future<File> _getConfigCacheFile() async {
+    final directory = await getApplicationSupportDirectory();
+    return File(p.join(directory.path, configCacheFileName));
+  }
+
+  // 读取本地缓存，并检查是否仍在有效期内。
+  static Future<({String content, bool isFresh})?> readConfigCache() async {
+    try {
+      final file = await _getConfigCacheFile();
+      if (!await file.exists()) return null;
+
+      final content = await file.readAsString();
+      if (content.trim().isEmpty) return null;
+
+      final modified = await file.lastModified();
+      final age = DateTime.now().difference(modified);
+      final isFresh = age < const Duration(hours: configCacheHours);
+
+      return (content: content, isFresh: isFresh);
+    } catch (error) {
+      debugPrint('读取本地 config.txt 失败：$error');
+      return null;
+    }
+  }
+
+  // 保存成功获取的 config.txt 到本地。
+  static Future<void> saveConfigCache(String content) async {
+    try {
+      final file = await _getConfigCacheFile();
+      await file.parent.create(recursive: true);
+      await file.writeAsString(content, flush: true);
+      debugPrint('config.txt 已保存到本地：${file.path}');
+    } catch (error) {
+      debugPrint('保存本地 config.txt 失败：$error');
+    }
+  }
 
 static List<String> autoDeleteTitleKeywords = [ '关键词1', '关键词2', '关键词3', ]; 
 static List<String> autoDeleteUrlKeywords = [ '关键词1', '关键词2', '关键词3', ];
@@ -122,9 +169,9 @@ static Future<bool> _fetchRemoteConfig() async {
     if (statusCode != 200) continue;
 
 
-    // 解析配置文件
+    // 解析配置文件，并保存完整内容供下次启动使用。
     parseRemoteConfig(configContent);
-
+    await saveConfigCache(configContent);
 
     debugPrint('远程配置获取成功：$configFileUrl');
 
@@ -459,6 +506,39 @@ class _MemberStartupGateState extends ConsumerState<MemberStartupGate> {
   }
 
   Future<void> _initialize() async {
+    // 先检查本地 config.txt。
+    final cachedConfig = await MemberPage.readConfigCache();
+
+    if (!mounted) return;
+
+    if (cachedConfig != null) {
+      // 只要本地有缓存，就不显示初始化遮罩。
+      // 缓存未过期：直接使用本地配置，不访问网络。
+      MemberPage.parseRemoteConfig(cachedConfig.content);
+
+      if (cachedConfig.isFresh) {
+        debugPrint('本地 config.txt 未过期，直接使用缓存。');
+        setState(() {
+          _initialized = true;
+        });
+        return;
+      }
+
+      // 缓存已过期：先正常进入首页，再在后台更新配置。
+      debugPrint('本地 config.txt 已超过有效期，后台更新配置。');
+      setState(() {
+        _initialized = true;
+      });
+
+      try {
+        await MemberPage.fetchRemoteConfig();
+      } catch (error, stackTrace) {
+        debugPrint('后台更新远程配置失败：$error\n$stackTrace');
+      }
+      return;
+    }
+
+    // 本地没有 config.txt，才显示初始化遮罩并请求远程配置。
     var success = false;
 
     try {
@@ -469,7 +549,7 @@ class _MemberStartupGateState extends ConsumerState<MemberStartupGate> {
 
     if (!mounted) return;
 
-    // 初始化失败时显示失败提示，并停留两秒
+    // 首次获取失败：显示失败提示两秒后进入首页。
     if (!success) {
       setState(() {
         _initializationFailed = true;
@@ -480,7 +560,6 @@ class _MemberStartupGateState extends ConsumerState<MemberStartupGate> {
 
     if (!mounted) return;
 
-    // 成功立即隐藏遮罩；失败等待两秒后隐藏遮罩
     setState(() {
       _initialized = true;
     });

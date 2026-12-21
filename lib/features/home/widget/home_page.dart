@@ -159,6 +159,7 @@ class HomePage extends HookConsumerWidget {
                                 _ => const Text(""),
                               },
                               const SliverToBoxAdapter(child: SwitchProfileHint()),
+                              const MemberCenterHomeEntry(),
                               const SliverFillRemaining(
                                 hasScrollBody: false,
                                 child: Column(

@@ -139,7 +139,8 @@ class AddProfileOptions extends HookConsumerWidget {
       builder: (context, constraints) {
         final fixBtnsHeight = (constraints.maxWidth - AddProfileModalConst.fixBtnsGap * gapCount) / itemCount;
         final phoneHeight = showPhonePanel ? PhoneImportPanel.heightOf(context) + AddProfileModalConst.fixBtnsGap : 0;
-        final fullHeight = fixBtnsHeight + phoneHeight + AddProfileModalConst.navBarHeight + 32;
+        // 额外预留 4px，避免桌面端底部导航栏因像素取整出现溢出提示。
+        final fullHeight = fixBtnsHeight + phoneHeight + AddProfileModalConst.navBarHeight + 36;
         final initial = !freeSwitch ? fullHeight : fullHeight + 180;
         var min = !freeSwitch ? fullHeight : fullHeight + 100;
         var max = !freeSwitch ? fullHeight / constraints.maxHeight : 0.85;

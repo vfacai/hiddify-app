@@ -17,7 +17,7 @@ class MyAdaptiveLayout extends HookConsumerWidget {
     required this.navigationShell,
     required this.isMobileBreakpoint,
     required this.showProfilesAction,
-    required this.showMemberCenter,
+    this.showMemberCenter = false,
   });
   // managed by go router(Shell Route)
   final StatefulNavigationShell navigationShell;

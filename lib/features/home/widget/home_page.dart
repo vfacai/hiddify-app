@@ -69,7 +69,12 @@ class HomePage extends HookConsumerWidget {
             label: t.pages.profiles.add,
             child: IconButton(
               icon: Icon(Icons.add_rounded, color: theme.colorScheme.primary),
-              onPressed: () => ref.read(bottomSheetsNotifierProvider.notifier).showAddProfile(),
+              //原来onPressed: () => ref.read(bottomSheetsNotifierProvider.notifier).showAddProfile(),
+              onPressed: () {
+                debugPrint('首頁右上角 + 號被點擊了');
+                ref.read(bottomSheetsNotifierProvider.notifier).showAddProfile();
+              },  
+
             ),
           ),
           const Gap(8),
@@ -169,7 +174,7 @@ class HomePage extends HookConsumerWidget {
                                       child: Column(
                                         mainAxisSize: MainAxisSize.min,
                                         mainAxisAlignment: MainAxisAlignment.center,
-                                        children: [ConnectionButton(), ActiveProxyDelayIndicator(), const ConnectionDuration()],
+                                        children: [ConnectionButton(), ActiveProxyDelayIndicator(),ConnectionDuration()],
                                       ),
                                     ),
                                     ActiveProxyFooter(),
@@ -214,7 +219,11 @@ class HomePage extends HookConsumerWidget {
                               topLeft: Radius.circular(16),
                               topRight: Radius.circular(16),
                             ),
-                            onTap: () => ref.read(bottomSheetsNotifierProvider.notifier).showQuickSettings(),
+                            //原来onTap: () => ref.read(bottomSheetsNotifierProvider.notifier).showQuickSettings(),
+                            onTap: () {
+                              debugPrint('快速設置按鈕被點擊');
+                              ref.read(bottomSheetsNotifierProvider.notifier).showQuickSettings();
+                            },                            
                             child: Container(
                               height: 32,
                               padding: const EdgeInsetsDirectional.only(start: 16, end: 8),

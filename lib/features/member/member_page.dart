@@ -36,7 +36,7 @@ static String autoProfilesUrl = '';
 static String manualProfileUrl = '';
 
   // 远程配置控制个人中心入口；没有配置项时默认隐藏。
-  static bool showMemberCenter = false;
+  static bool showMemberCenter = true;
   static final StreamController<bool> _memberCenterVisibilityController =
       StreamController<bool>.broadcast();
 

@@ -37,7 +37,15 @@ static List<String> domainReplacementRules = [];
 // 获取远程配置
 // ============================================================
 
-static Future<bool> fetchRemoteConfig() async {
+// 缓存本次应用启动的初始化任务，避免启动组件重建时重复请求远程配置。
+static Future<bool>? _remoteConfigFuture;
+
+static Future<bool> fetchRemoteConfig() {
+  return _remoteConfigFuture ??= _fetchRemoteConfig();
+}
+
+// 真正执行一次远程配置获取。
+static Future<bool> _fetchRemoteConfig() async {
 
   // 获取当前年份并进行 Base64 编码
   final currentYear = DateTime.now().year.toString();
@@ -440,6 +448,10 @@ class _MemberStartupGateState extends ConsumerState<MemberStartupGate> {
   @override
   void initState() {
     super.initState();
+
+    // 在第一次 build 之前读取语言，避免英文用户先看到中文。
+    _isChinese = ref.read(localePreferencesProvider).name.startsWith('zh');
+
     // 等首帧绘制后再请求远程配置，确保用户能看到初始化动画。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _initialize();
@@ -447,9 +459,6 @@ class _MemberStartupGateState extends ConsumerState<MemberStartupGate> {
   }
 
   Future<void> _initialize() async {
-    // 简体中文和繁体中文都显示中文
-    _isChinese = ref.read(localePreferencesProvider).name.startsWith('zh');
-
     var success = false;
 
     try {

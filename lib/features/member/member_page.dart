@@ -433,21 +433,21 @@ class MemberStartupGate extends ConsumerStatefulWidget {
 }
 
 class _MemberStartupGateState extends ConsumerState<MemberStartupGate> {
-  bool __initialized = false;
-  bool __initializationFailed = false;
-  bool __isChinese = true;
+  bool _initialized = false;
+  bool _initializationFailed = false;
+  bool _isChinese = true;
 
   @override
   void initState() {
     super.initState();
     // 等首帧绘制后再请求远程配置，确保用户能看到初始化动画。
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      __initialize();
+      _initialize();
     });
   }
 
-  Future<void> __initialize() async {
-    __isChinese = ref.read(localePreferencesProvider).name.startsWith('zh');
+  Future<void> _initialize() async {
+    _isChinese = ref.read(localePreferencesProvider).name.startsWith('zh');
 
     var success = false;
     try {
@@ -458,18 +458,18 @@ class _MemberStartupGateState extends ConsumerState<MemberStartupGate> {
 
     if (!mounted) return;
     setState(() {
-      __initialized = success;
-      __initializationFailed = !success;
+      _initialized = success;
+      _initializationFailed = !success;
     });
   }
 
   @override
   Widget build(BuildContext context) {
-    if (__initialized) return widget.child;
+    if (_initialized) return widget.child;
 
-    final message = __initializationFailed
-        ? (__isChinese ? '初始化失败' : 'Initialization failed')
-        : (__isChinese ? '正在初始化……' : 'Initializing...');
+    final message = _initializationFailed
+        ? (_isChinese ? '初始化失败' : 'Initialization failed')
+        : (_isChinese ? '正在初始化……' : 'Initializing...');
 
     return MaterialApp(
       debugShowCheckedModeBanner: false,
@@ -478,7 +478,7 @@ class _MemberStartupGateState extends ConsumerState<MemberStartupGate> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (!__initializationFailed) const CircularProgressIndicator(),
+              if (!_initializationFailed) const CircularProgressIndicator(),
               const SizedBox(height: 20),
               Text(message),
             ],

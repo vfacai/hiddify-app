@@ -338,76 +338,81 @@ static String getConfigSection(
 static void parseRemoteConfig(
   String configContent,
 ) {
-
-  // 读取远程个人中心开关。
-  // 支持 show_member_center===true 或 show_member_center=true，
-  // 并忽略值后面以空格加 // 开始的行尾注释。
+  // 去掉行尾注释。要求 // 前面有空白，避免破坏 http:// 和 https://。
   String removeInlineComment(String line) {
-    return line.replaceFirst(RegExp(r'\s+//.*
+    return line.replaceFirst(RegExp(r'\s+//.*$'), '').trim();
+  }
+
+  // 读取配置项，兼容 key===value 和 key=value 两种格式。
+  String readConfigValue(String line, String key) {
+    final cleanLine = removeInlineComment(line);
+    final tripleSeparator = cleanLine.indexOf('===');
+    final separatorIndex = tripleSeparator >= 0
+        ? tripleSeparator
+        : cleanLine.indexOf('=');
+
+    if (separatorIndex < 0) return '';
+
+    final configName = cleanLine.substring(0, separatorIndex).trim();
+    if (configName.toLowerCase() != key.toLowerCase()) return '';
+
+    final valueStart = tripleSeparator >= 0 ? separatorIndex + 3 : separatorIndex + 1;
+    return cleanLine.substring(valueStart).trim();
+  }
+
+  // 个人中心开关可以放在 config.txt 任意位置（包括 <peizi> 区块内）。
+  // 没有配置项或值不是 true 时，默认隐藏。
+  final memberCenterValue = configContent
+      .split(RegExp(r'\r?\n'))
+      .map((line) => readConfigValue(line, 'show_member_center'))
+      .firstWhere((value) => value.isNotEmpty, orElse: () => '')
+      .toLowerCase();
+
+  showMemberCenter = memberCenterValue == 'true';
   if (!_memberCenterVisibilityController.isClosed) {
     _memberCenterVisibilityController.add(showMemberCenter);
   }
 
-  // 解析 peizi：订阅链接
+  // 解析 peizi：订阅链接及其他配置。
   final profileConfig = getConfigSection(
     configContent,
     'peizi',
   );
 
-
   for (final configLine in profileConfig.split(RegExp(r'\r?\n'))) {
-
-    final separatorIndex = configLine.indexOf('===');
-
+    final cleanLine = removeInlineComment(configLine);
+    final separatorIndex = cleanLine.indexOf('===');
     if (separatorIndex < 0) continue;
 
-
-    final configName = configLine.substring(0, separatorIndex).trim();
-
-    // 去掉配置值后面的行尾注释，但保留 http:// 或 https:// 中的双斜线。
-    final configValue = removeInlineComment(
-      configLine.substring(separatorIndex + 3),
-    );
-
+    final configName = cleanLine.substring(0, separatorIndex).trim();
+    final configValue = cleanLine.substring(separatorIndex + 3).trim();
 
     if (configName == '_autoFreeProfilesUrl') {
       autoProfilesUrl = configValue;
-
     } else if (configName == '_url') {
       manualProfileUrl = configValue;
-
-    // 自动删除订阅标题关键词
     } else if (configName == '_自动删除订阅标题关键词') {
       autoDeleteTitleKeywords = configValue.split('|');
-
-    // 自动删除订阅链接关键词
     } else if (configName == '_自动删除订阅链接关键词') {
       autoDeleteUrlKeywords = configValue.split('|');
     }
-
   }
 
-
-  // 解析 yumin：域名替换规则
+  // 解析 yumin：域名替换规则。
   final domainConfig = getConfigSection(
     configContent,
     'yumin',
   );
 
-
   domainReplacementRules = domainConfig
       .split(RegExp(r'\r?\n'))
-      .map((rule) => rule.trim())
+      .map((rule) => removeInlineComment(rule))
       .where((rule) => rule.contains('@==@'))
       .toList();
 
-
   debugPrint('远程配置解析完成');
-
   debugPrint('自动链接：$autoProfilesUrl');
-
   debugPrint('手动链接：$manualProfileUrl');
-
   debugPrint('域名替换规则：$domainReplacementRules');
 }
 

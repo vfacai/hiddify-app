@@ -447,9 +447,11 @@ class _MemberStartupGateState extends ConsumerState<MemberStartupGate> {
   }
 
   Future<void> _initialize() async {
+    // 简体中文和繁体中文都显示中文
     _isChinese = ref.read(localePreferencesProvider).name.startsWith('zh');
 
     var success = false;
+
     try {
       success = await MemberPage.fetchRemoteConfig();
     } catch (error, stackTrace) {
@@ -457,9 +459,21 @@ class _MemberStartupGateState extends ConsumerState<MemberStartupGate> {
     }
 
     if (!mounted) return;
+
+    // 初始化失败时显示失败提示，并停留两秒
+    if (!success) {
+      setState(() {
+        _initializationFailed = true;
+      });
+
+      await Future.delayed(const Duration(seconds: 2));
+    }
+
+    if (!mounted) return;
+
+    // 成功立即隐藏遮罩；失败等待两秒后隐藏遮罩
     setState(() {
-      _initialized = success;
-      _initializationFailed = !success;
+      _initialized = true;
     });
   }
 

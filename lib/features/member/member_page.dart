@@ -9,10 +9,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:gap/gap.dart';
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:hiddify/features/connection/model/connection_status.dart';
 import 'package:hiddify/features/connection/notifier/connection_notifier.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:hiddify/core/localization/locale_preferences.dart';
 import 'package:hiddify/gen/translations.g.dart';
 import 'package:hiddify/features/profile/data/profile_data_providers.dart';
@@ -35,7 +35,7 @@ class MemberPage {
 static String autoProfilesUrl = '';
 static String manualProfileUrl = '';
 
-  // 远程配置控制个人中心入口；缺少配置项时默认隐藏。
+  // 远程配置控制个人中心入口；没有配置项时默认隐藏。
   static bool showMemberCenter = false;
   static final StreamController<bool> _memberCenterVisibilityController =
       StreamController<bool>.broadcast();
@@ -339,423 +339,19 @@ static void parseRemoteConfig(
   String configContent,
 ) {
 
-  // 解析个人中心显示开关。未配置时默认隐藏。
-  final memberCenterMatch = RegExp(
-    r'^\s*show_member_center\s*=\s*(true|false)\s*
-  final profileConfig = getConfigSection(
-    configContent,
-    'peizi',
-  );
-
-
-  for (final configLine in profileConfig.split(RegExp(r'\r?\n'))) {
-
-    final separatorIndex = configLine.indexOf('===');
-
-    if (separatorIndex < 0) continue;
-
-
-    final configName = configLine.substring(0, separatorIndex).trim();
-
-    final configValue = configLine.substring(separatorIndex + 3).trim();
-
-
-    if (configName == '_autoFreeProfilesUrl') {
-      autoProfilesUrl = configValue;
-
-    } else if (configName == '_url') {
-      manualProfileUrl = configValue;
-
-    // 自动删除订阅标题关键词
-    } else if (configName == '_自动删除订阅标题关键词') {
-      autoDeleteTitleKeywords = configValue.split('|');
-
-    // 自动删除订阅链接关键词
-    } else if (configName == '_自动删除订阅链接关键词') {
-      autoDeleteUrlKeywords = configValue.split('|');
-    }
-
-  }
-
-
-  // 解析 yumin：域名替换规则
-  final domainConfig = getConfigSection(
-    configContent,
-    'yumin',
-  );
-
-
-  domainReplacementRules = domainConfig
+  // 读取远程个人中心开关；缺少配置项或不是 true 时默认隐藏。
+  final memberCenterLine = configContent
       .split(RegExp(r'\r?\n'))
-      .map((rule) => rule.trim())
-      .where((rule) => rule.contains('@==@'))
-      .toList();
-
-
-  debugPrint('远程配置解析完成');
-
-  debugPrint('自动链接：$autoProfilesUrl');
-
-  debugPrint('手动链接：$manualProfileUrl');
-
-  debugPrint('域名替换规则：$domainReplacementRules');
-}
-
-
-// ============================================================
-// 替换订阅链接中的域名
-// 只在实际请求网络时调用
-// 不修改原始保存的订阅地址
-// ============================================================
-
-static String replaceSubscriptionDomain(
-  String originalUrl,
-) {
-
-  if (originalUrl.isEmpty || domainReplacementRules.isEmpty) {
-    return originalUrl;
-  }
-
-
-  String replacedUrl = originalUrl;
-
-
-  for (final rule in domainReplacementRules) {
-
-    final ruleParts = rule.split('@==@');
-
-    if (ruleParts.length != 2) continue;
-
-
-    final oldDomain = ruleParts[0].trim();
-
-    final newDomain = ruleParts[1].trim();
-
-
-    if (oldDomain.isEmpty || newDomain.isEmpty) continue;
-
-
-    replacedUrl = replacedUrl.replaceAll(
-      oldDomain,
-      newDomain,
-    );
-  }
-
-
-  return replacedUrl;
-}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-// ============================================================
-// 自动删除指定关键词的订阅
-// ============================================================
-
-// 执行自动删除
-static Future<void> autoDeleteMatchingSubscriptions(WidgetRef ref) async {
-  final profilesResult = await ref.read(profileRepositoryProvider).requireValue
-      .watchAll()
-      .first;
-
-  for (final profile in profilesResult.getOrElse((_) => [])) {
-    if (profile is! RemoteProfileEntity) continue;
-
-    final titleMatches = autoDeleteTitleKeywords.any(
-      (keyword) => keyword.isNotEmpty && profile.name.toLowerCase().contains(keyword.toLowerCase()),
-    );
-
-    final urlMatches = autoDeleteUrlKeywords.any(
-      (keyword) => keyword.isNotEmpty && profile.url.toLowerCase().contains(keyword.toLowerCase()),
-    );
-
-    if (titleMatches || urlMatches) {
-      await ref.read(profileRepositoryProvider).requireValue
-          .deleteById(profile.id, profile.active)
-          .run();
-    }
-  }
-}
-
-}
-
-// ============================================================
-// 启动拦截界面
-// ============================================================
-
-class MemberStartupGate extends ConsumerStatefulWidget {
-  const MemberStartupGate({required this.child, super.key});
-
-  final Widget child;
-
-  @override
-  ConsumerState<MemberStartupGate> createState() => _MemberStartupGateState();
-}
-
-class _MemberStartupGateState extends ConsumerState<MemberStartupGate> {
-  // 首先静默检查本地缓存，避免有效缓存用户看到初始化遮罩闪烁。
-  bool _checkingCache = true;
-  bool _initialized = false;
-  bool _initializationFailed = false;
-  bool _isChinese = true;
-
-  @override
-  void initState() {
-    super.initState();
-
-    // 在第一次 build 之前读取语言，避免英文用户先看到中文。
-    _isChinese = ref.read(localePreferencesProvider).name.startsWith('zh');
-
-    // 等首帧绘制后再请求远程配置，确保用户能看到初始化动画。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _initialize();
-    });
-  }
-
-  Future<void> _initialize() async {
-    // 先检查本地 config.txt。
-    final cachedConfig = await MemberPage.readConfigCache();
-
-    if (!mounted) return;
-
-    if (cachedConfig != null) {
-      // 本地存在缓存时先解析；无论是否过期，都不显示初始化遮罩。
-      MemberPage.parseRemoteConfig(cachedConfig.content);
-
-      if (cachedConfig.isFresh) {
-        debugPrint('本地 config.txt 未过期，直接使用缓存。');
-        setState(() {
-          _checkingCache = false;
-          _initialized = true;
-        });
-        return;
-      }
-
-      // 缓存已过期：先正常进入首页，再在后台更新配置。
-      debugPrint('本地 config.txt 已超过有效期，后台更新配置。');
-      setState(() {
-        _checkingCache = false;
-        _initialized = true;
-      });
-
-      try {
-        await MemberPage.fetchRemoteConfig();
-      } catch (error, stackTrace) {
-        debugPrint('后台更新远程配置失败：$error\n$stackTrace');
-      }
-      return;
-    }
-
-    // 只有确认本地没有 config.txt，才结束静默检查并显示初始化遮罩。
-    setState(() {
-      _checkingCache = false;
-    });
-
-    // 本地没有 config.txt，才显示初始化遮罩并请求远程配置。
-    var success = false;
-
-    try {
-      success = await MemberPage.fetchRemoteConfig();
-    } catch (error, stackTrace) {
-      debugPrint('会员初始化失败：$error\n$stackTrace');
-    }
-
-    if (!mounted) return;
-
-    // 首次获取失败：显示失败提示两秒后进入首页。
-    if (!success) {
-      setState(() {
-        _initializationFailed = true;
-      });
-
-      await Future.delayed(const Duration(seconds: 2));
-    }
-
-    if (!mounted) return;
-
-    setState(() {
-      _initialized = true;
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    // 静默检查本地缓存期间，以及初始化完成后，都只显示原版首页。
-    if (_checkingCache || _initialized) {
-      return widget.child;
-    }
-
-    final message = _initializationFailed
-        ? (_isChinese ? '初始化失败' : 'Initialization failed')
-        : (_isChinese ? '正在初始化……' : 'Initializing...');
-
-    // Directionality 为 Stack 提供布局方向。
-    // 启动包装层位于原版 App 外部，因此这里需要显式提供方向。
-    return Directionality(
-      textDirection: TextDirection.ltr,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          // 原版 Hiddify 页面始终显示在底下
-          widget.child,
-
-          // 半透明初始化遮罩层
-          Positioned.fill(
-            child: AbsorbPointer(
-              // 初始化期间阻止用户操作底下的首页
-              child: Material(
-                color: Colors.black54,
-                child: Center(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 32,
-                      vertical: 28,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        // 初始化中显示转圈；失败时隐藏转圈
-                        if (!_initializationFailed) ...[
-                          const SizedBox(
-                            width: 34,
-                            height: 34,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 3,
-                              valueColor: AlwaysStoppedAnimation<Color>(
-                                Colors.blue,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 20),
-                        ],
-
-                        // 初始化状态文字
-                        Text(
-                          message,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: Colors.black87,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-
-// ============================================================
-// VPN 连接计时器
-// 放在会员模块中集中维护，首页只负责调用这个组件。
-// VPN 连接成功后开始计时；断开后停止并清零。
-// ============================================================
-
-class ConnectionDuration extends HookConsumerWidget {
-  const ConnectionDuration({super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    // 只在连接状态为 Connected 时开始计时。
-    final connected = ref.watch(
-      connectionNotifierProvider.select((state) => state.value is Connected),
-    );
-
-    // 保存连接开始时间和当前时间。
-    final startedAt = useState<DateTime?>(null);
-    final currentTime = useState(DateTime.now());
-
-    // 连接状态改变时，启动或清理每秒更新的计时器。
-    useEffect(() {
-      if (!connected) {
-        startedAt.value = null;
-        currentTime.value = DateTime.now();
-        return null;
-      }
-
-      // VPN 已连接，记录开始时间。
-      final start = DateTime.now();
-      startedAt.value = start;
-      currentTime.value = start;
-
-      // 每秒刷新一次当前时间，让页面显示实时连接时长。
-      final timer = Timer.periodic(const Duration(seconds: 1), (_) {
-        currentTime.value = DateTime.now();
-      });
-
-      // 断开连接或组件销毁时，取消定时器。
-      return timer.cancel;
-    }, [connected]);
-
-    // 未连接时隐藏计时器。
-    if (!connected || startedAt.value == null) {
-      return const SizedBox.shrink();
-    }
-
-    // 计算连接持续时间，并格式化为 HH:MM:SS。
-    final elapsed = currentTime.value.difference(startedAt.value!);
-    final hours = elapsed.inHours.toString().padLeft(2, '0');
-    final minutes = (elapsed.inMinutes % 60).toString().padLeft(2, '0');
-    final seconds = (elapsed.inSeconds % 60).toString().padLeft(2, '0');
-
-    final theme = Theme.of(context);
-
-    return SizedBox(
-      height: 28,
-      child: Center(
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.schedule_rounded,
-              size: 15,
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-            const Gap(6),
-            Text(
-              '$hours:$minutes:$seconds',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-,
-    multiLine: true,
-    caseSensitive: false,
-  ).firstMatch(configContent);
-  showMemberCenter = memberCenterMatch?.group(1)?.toLowerCase() == 'true';
+      .map((line) => line.trim())
+      .firstWhere(
+        (line) => line.toLowerCase().startsWith('show_member_center='),
+        orElse: () => '',
+      );
+  final separatorIndex = memberCenterLine.indexOf('=');
+  final memberCenterValue = separatorIndex < 0
+      ? ''
+      : memberCenterLine.substring(separatorIndex + 1).trim().toLowerCase();
+  showMemberCenter = memberCenterValue == 'true';
   if (!_memberCenterVisibilityController.isClosed) {
     _memberCenterVisibilityController.add(showMemberCenter);
   }
@@ -926,6 +522,7 @@ class MemberCenterHomeEntry extends ConsumerWidget {
     if (!enabled || Breakpoint(context).isMobile()) {
       return const SliverToBoxAdapter(child: SizedBox.shrink());
     }
+
     final isChinese = ref.watch(localePreferencesProvider).name.startsWith('zh');
     return SliverToBoxAdapter(
       child: Padding(
@@ -943,7 +540,7 @@ class MemberCenterHomeEntry extends ConsumerWidget {
   }
 }
 
-// 个人中心独立页面；后续会员功能继续集中放在本文件。
+// 个人中心独立页面；后续会员登录、注册、VIP、邀请等功能继续集中放在本文件。
 class MemberCenterPage extends ConsumerWidget {
   const MemberCenterPage({super.key});
 
@@ -957,6 +554,7 @@ class MemberCenterPage extends ConsumerWidget {
   }
 }
 
+// 路由和导航栏监听这个 Provider，远程配置更新后自动刷新入口。
 final memberCenterVisibilityProvider = StreamProvider<bool>(
   (ref) => MemberPage.memberCenterVisibilityStream,
 );

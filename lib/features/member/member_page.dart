@@ -1,6 +1,23 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/material.dart';
+import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:hiddify/core/localization/locale_preferences.dart';
+import 'package:hiddify/gen/translations.g.dart';
+import 'package:hiddify/features/profile/data/profile_data_providers.dart';
+import 'package:hiddify/features/profile/model/profile_entity.dart';
+
+// ============================================================
+// 会员启动及远程配置模块
+// ============================================================
+
+class MemberPage {
+  // 启动时调用：远程配置成功才显示原版 Hiddify 页面。
+  static Widget 启动拦截({required Widget child}) {
+    return MemberStartupGate(child: child);
+  }
+
 // ============================================================
 // 远程配置模块
 // ============================================================
@@ -20,7 +37,7 @@ static List<String> 域名替换规则 = [];
 // 获取远程配置
 // ============================================================
 
-static Future<void> 获取远程配置() async {
+static Future<bool> 获取远程配置() async {
 
   // 获取当前年份并进行 Base64 编码
   final 当前年份 = DateTime.now().year.toString();
@@ -71,7 +88,7 @@ static Future<void> 获取远程配置() async {
 
   if (有效域名.isEmpty) {
     debugPrint('没有找到有效配置域名');
-    return;
+    return false;
   }
 
 
@@ -107,11 +124,12 @@ static Future<void> 获取远程配置() async {
     debugPrint('手动链接：$手动链接');
     debugPrint('域名替换规则：$域名替换规则');
 
-    return;
+    return true;
   }
 
 
   debugPrint('所有有效域名均未能获取配置');
+  return false;
 }
 
 
@@ -375,7 +393,7 @@ static String 替换订阅域名(
 // ============================================================
 
 // 执行自动删除
-static Future<void> 自动删除指定订阅() async {
+static Future<void> 自动删除指定订阅(WidgetRef ref) async {
   final 订阅列表 = await ref.read(profileRepositoryProvider).requireValue
       .watchAll()
       .first;
@@ -396,5 +414,77 @@ static Future<void> 自动删除指定订阅() async {
           .deleteById(订阅.id, 订阅.active)
           .run();
     }
+  }
+}
+
+}
+
+// ============================================================
+// 启动拦截界面
+// ============================================================
+
+class MemberStartupGate extends ConsumerStatefulWidget {
+  const MemberStartupGate({required this.child, super.key});
+
+  final Widget child;
+
+  @override
+  ConsumerState<MemberStartupGate> createState() => _MemberStartupGateState();
+}
+
+class _MemberStartupGateState extends ConsumerState<MemberStartupGate> {
+  bool _初始化完成 = false;
+  bool _初始化失败 = false;
+  bool _中文界面 = true;
+
+  @override
+  void initState() {
+    super.initState();
+    // 等首帧绘制后再请求远程配置，确保用户能看到初始化动画。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _开始初始化();
+    });
+  }
+
+  Future<void> _开始初始化() async {
+    _中文界面 = ref.read(localePreferencesProvider).name.startsWith('zh');
+
+    var 成功 = false;
+    try {
+      成功 = await MemberPage.获取远程配置();
+    } catch (错误, 堆栈) {
+      debugPrint('会员初始化失败：$错误\n$堆栈');
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _初始化完成 = 成功;
+      _初始化失败 = !成功;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_初始化完成) return widget.child;
+
+    final 提示文字 = _初始化失败
+        ? (_中文界面 ? '初始化失败' : 'Initialization failed')
+        : (_中文界面 ? '正在初始化……' : 'Initializing...');
+
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      home: Scaffold(
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (!_初始化失败) const CircularProgressIndicator(),
+              const SizedBox(height: 20),
+              Text(提示文字),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }

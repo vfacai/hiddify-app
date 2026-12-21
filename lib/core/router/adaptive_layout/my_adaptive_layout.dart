@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hiddify/core/localization/translations.dart';
+import 'package:hiddify/core/localization/locale_preferences.dart';
 import 'package:hiddify/core/model/constants.dart';
 import 'package:hiddify/core/router/adaptive_layout/shell_route_action.dart';
 import 'package:hiddify/core/router/go_router/helper/active_breakpoint_notifier.dart';
@@ -16,11 +17,13 @@ class MyAdaptiveLayout extends HookConsumerWidget {
     required this.navigationShell,
     required this.isMobileBreakpoint,
     required this.showProfilesAction,
+    required this.showMemberCenter,
   });
   // managed by go router(Shell Route)
   final StatefulNavigationShell navigationShell;
   final bool isMobileBreakpoint;
   final bool showProfilesAction;
+  final bool showMemberCenter;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -40,7 +43,7 @@ class MyAdaptiveLayout extends HookConsumerWidget {
             if (branchesScope.values.any((node) => node.hasFocus)) {
               navScopeNode.requestFocus();
             } else if (navScopeNode.hasFocus) {
-              branchesScope[getNameOfBranch(isMobileBreakpoint, showProfilesAction, navigationShell.currentIndex)]
+              branchesScope[getNameOfBranch(isMobileBreakpoint, showProfilesAction, showMemberCenter, navigationShell.currentIndex)]
                   ?.requestFocus();
             }
           }
@@ -69,7 +72,7 @@ class MyAdaptiveLayout extends HookConsumerWidget {
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
-        final homeIndex = getIndexOfBranch(isMobileBreakpoint, showProfilesAction, 'home');
+        final homeIndex = getIndexOfBranch(isMobileBreakpoint, showProfilesAction, showMemberCenter, 'home');
         if (navigationShell.currentIndex != homeIndex) {
           // on another branch: go home instead of closing the app
           navigationShell.goBranch(homeIndex);
@@ -101,7 +104,7 @@ class MyAdaptiveLayout extends HookConsumerWidget {
                         node: navScopeNode,
                         child: NavigationRail(
                           extended: Breakpoint(context).isDesktop(),
-                          destinations: _navRailDests(_actions(t, showProfilesAction, isMobileBreakpoint)),
+                          destinations: _navRailDests(_actions(t, showProfilesAction, isMobileBreakpoint, showMemberCenter)),
                           selectedIndex: navigationShell.currentIndex,
                           onDestinationSelected: (index) => _onTap(context, index),
                           trailing: Breakpoint(context).isDesktop()
@@ -128,8 +131,8 @@ class MyAdaptiveLayout extends HookConsumerWidget {
                 ? FocusScope(
                     node: navScopeNode,
                     child: NavigationBar(
-                      selectedIndex: navigationShell.currentIndex <= 1 ? navigationShell.currentIndex : 0,
-                      destinations: _navDests(_actions(t, showProfilesAction, isMobileBreakpoint)),
+                      selectedIndex: navigationShell.currentIndex,
+                      destinations: _navDests(_actions(t, showProfilesAction, isMobileBreakpoint, showMemberCenter)),
                       onDestinationSelected: (index) => _onTap(context, index),
                     ),
                   )
@@ -145,8 +148,18 @@ class MyAdaptiveLayout extends HookConsumerWidget {
     navigationShell.goBranch(index, initialLocation: index == navigationShell.currentIndex);
   }
 
-  List<ShellRouteAction> _actions(Translations t, bool showProfilesAction, bool isMobileBreakpoint) => [
+  List<ShellRouteAction> _actions(
+    Translations t,
+    bool showProfilesAction,
+    bool isMobileBreakpoint,
+    bool showMemberCenter,
+  ) => [
     ShellRouteAction(Icons.power_settings_new_rounded, t.pages.home.title),
+    if (showMemberCenter)
+      ShellRouteAction(
+        Icons.person_outline_rounded,
+        ref.watch(localePreferencesProvider).name.startsWith('zh') ? '个人中心' : 'Member Center',
+      ),
     if (showProfilesAction && !isMobileBreakpoint) ShellRouteAction(Icons.view_list_rounded, t.pages.profiles.title),
     if (!isMobileBreakpoint) ShellRouteAction(Icons.swap_vert_rounded, t.pages.connections.title),
     ShellRouteAction(Icons.settings_rounded, t.pages.settings.title),

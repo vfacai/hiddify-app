@@ -1193,6 +1193,20 @@ class ConnectionDuration extends HookConsumerWidget {
 // 不修改 Hiddify 原版 FreeProfilesNotifier。
 // ============================================================
 
+// 免费配置列表项目：同一个列表同时保存订阅和单节点。
+class _ManualProfileItem {
+  final FreeProfile? subscription;
+  final Map<String, dynamic>? singleNode;
+
+  const _ManualProfileItem.subscription(this.subscription)
+      : singleNode = null;
+
+  const _ManualProfileItem.singleNode(this.singleNode)
+      : subscription = null;
+
+  bool get isSingleNode => singleNode != null;
+}
+
 class ManualFreeProfilesSheet extends ConsumerStatefulWidget {
   const ManualFreeProfilesSheet({super.key});
 
@@ -1203,7 +1217,8 @@ class ManualFreeProfilesSheet extends ConsumerStatefulWidget {
 
 class _ManualFreeProfilesSheetState
     extends ConsumerState<ManualFreeProfilesSheet> {
-  List<FreeProfile> _profiles = [];
+  // 同一个列表可保存订阅项目和单节点项目。
+  List<_ManualProfileItem> _profiles = [];
 
   bool _loading = true;
   String? _error;
@@ -1214,10 +1229,7 @@ class _ManualFreeProfilesSheetState
     _loadProfiles();
   }
 
-  // ============================================================
-  // 下载并解析免费配置 JSON
-  // ============================================================
-
+  // 下载并解析远程 JSON，兼容订阅和 sing-box 单节点。
   Future<void> _loadProfiles() async {
     if (mounted) {
       setState(() {
@@ -1228,79 +1240,97 @@ class _ManualFreeProfilesSheetState
 
     try {
       final url = MemberPage.manualFreeProfilesUrl;
-
-      // 请求测试地址，45 秒超时。
       final response = await ref
           .read(httpClientProvider)
           .get(url)
           .timeout(const Duration(seconds: 45));
 
       if (response.statusCode != 200) {
-        throw Exception('HTTP ${response.statusCode}');
+        throw Exception('HTTP \${response.statusCode}');
       }
 
       // 兼容 Dio 返回 Map 或 JSON 字符串。
       final responseData = response.data;
-
       final Map<String, dynamic> json = responseData is Map
           ? Map<String, dynamic>.from(responseData)
           : jsonDecode(responseData.toString()) as Map<String, dynamic>;
 
       final rawProfiles = json['profiles'];
-
       if (rawProfiles is! List) {
         throw const FormatException('配置文件缺少 profiles 数据');
       }
 
-      // 中文语言时，将 zh 字段复制到模型使用的 en 字段。
       final isChinese =
           ref.read(localePreferencesProvider).name.startsWith('zh');
+      final region = ref.read(ConfigOptions.region);
+      final List<_ManualProfileItem> loadedProfiles = [];
 
-      if (isChinese) {
-        for (final item in rawProfiles) {
-          if (item is! Map) continue;
+      // 按 JSON 原有顺序解析，避免订阅和单节点被分组打乱。
+      for (final rawItem in rawProfiles) {
+        if (rawItem is! Map) continue;
+        final item = Map<String, dynamic>.from(rawItem);
 
-          for (final key in ['title', 'consent']) {
-            final value = item[key];
+        // 订阅项目：保留原版 FreeProfile 模型和地区筛选。
+        final sublink = item['sublink'];
+        if (sublink is String && sublink.trim().isNotEmpty) {
+          // 中文语言时，将 zh 字段映射到原版模型使用的 en 字段。
+          if (isChinese) {
+            for (final key in ['title', 'consent']) {
+              final rawValue = item[key];
+              if (rawValue is Map) {
+                final value = Map<String, dynamic>.from(rawValue);
+                final zhValue = value['zh'];
+                if (zhValue != null && zhValue.toString().isNotEmpty) {
+                  value['en'] = zhValue;
+                }
+                item[key] = value;
+              }
+            }
 
-            if (value is Map &&
-                value['zh'] != null &&
-                value['zh'].toString().isNotEmpty) {
-              value['en'] = value['zh'];
+            final rawTags = item['tags'];
+            if (rawTags is Map) {
+              final tags = Map<String, dynamic>.from(rawTags);
+              final zhTags = tags['zh'];
+              if (zhTags is List && zhTags.isNotEmpty) {
+                tags['en'] = zhTags;
+              }
+              item['tags'] = tags;
             }
           }
 
-          final tags = item['tags'];
+          final profile = FreeProfile.fromJson(item);
+          if (profile.region.contains(region.name) ||
+              profile.region.isEmpty) {
+            loadedProfiles.add(
+              _ManualProfileItem.subscription(profile),
+            );
+          }
+          continue;
+        }
 
-          if (tags is Map &&
-              tags['zh'] is List &&
-              (tags['zh'] as List).isNotEmpty) {
-            tags['en'] = tags['zh'];
+        // 单节点项目：直接保留完整 sing-box JSON 对象。
+        final rawOutbounds = item['outbounds'];
+        if (rawOutbounds is List && rawOutbounds.isNotEmpty) {
+          final hasTag = rawOutbounds.any(
+            (outbound) =>
+                outbound is Map &&
+                outbound['tag'] != null &&
+                outbound['tag'].toString().trim().isNotEmpty,
+          );
+
+          if (hasTag) {
+            loadedProfiles.add(
+              _ManualProfileItem.singleNode(item),
+            );
           }
         }
       }
 
-      // 使用 Hiddify 原版免费配置数据模型解析。
-      final allProfiles = FreeProfilesModel.fromJson(json).profiles;
-
-      // 按当前地区筛选，保留通用配置。
-      final region = ref.read(ConfigOptions.region);
-
-      final profiles = allProfiles
-          .where(
-            (profile) =>
-                profile.region.contains(region.name) ||
-                profile.region.isEmpty,
-          )
-          .toList();
-
       if (!mounted) return;
-
       setState(() {
-        _profiles = profiles;
+        _profiles = loadedProfiles;
         _loading = false;
-
-        if (profiles.isEmpty) {
+        if (loadedProfiles.isEmpty) {
           _error = isChinese
               ? '当前地区没有可用的免费配置'
               : 'No free profiles available in your region.';
@@ -1308,40 +1338,43 @@ class _ManualFreeProfilesSheetState
       });
     } catch (error, stackTrace) {
       debugPrint('获取免费配置列表失败：$error\n$stackTrace');
-
       if (!mounted) return;
-
       setState(() {
         _loading = false;
-        //_error = '获取配置失败：$error';
         _error = '获取配置失败【Failed to get configuration】';
       });
     }
   }
 
-  // ============================================================
-  // 点击配置后的确认弹窗和添加操作
-  // ============================================================
+  // 获取单节点显示名称：优先使用第一个有效 outbound 的 tag。
+  String _singleNodeName(Map<String, dynamic> node) {
+    final outbounds = node['outbounds'];
+    if (outbounds is List) {
+      for (final outbound in outbounds) {
+        if (outbound is Map) {
+          final tag = outbound['tag']?.toString().trim() ?? '';
+          if (tag.isNotEmpty) return tag;
+        }
+      }
+    }
+    return 'Single Node';
+  }
 
-  Future<void> _addProfile(FreeProfile profile) async {
+  // 添加订阅：继续使用 Hiddify 原版 addManual 流程。
+  Future<void> _addSubscriptionProfile(FreeProfile profile) async {
     final locale = ref.read(localePreferencesProvider);
     final isFa = locale.name == AppLocale.fa.name;
     final isZh = locale.name.toLowerCase().contains('zh');
-
     final title = profile.title.en;
     final consent = isFa ? profile.consent.fa : profile.consent.en;
 
-    
-    // 使用确认弹窗，用户确认后才添加。
+    // 保留原有确认弹窗。
     final confirmed = await showDialog<bool>(
-      
       context: context,
       builder: (dialogContext) {
         return AlertDialog(
           title: Text(title),
-          content: SingleChildScrollView(
-            child: Text(consent),
-          ),
+          content: SingleChildScrollView(child: Text(consent)),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogContext, false),
@@ -1352,18 +1385,16 @@ class _ManualFreeProfilesSheetState
               child: Text(isFa ? 'تأیید' : (isZh ? '确认' : 'Confirm')),
             ),
           ],
-
         );
       },
     );
-    
+
     if (confirmed != true || !mounted) return;
     ref.read(bottomSheetsNotifierProvider.notifier).showAddProfile();
 
     try {
       final neededFeatures = profile.neededFeatures;
-
-      // 保持 Hiddify 原版配置参数。
+      // 保留原有更新间隔及 Psiphon/WARP/Fragment 设置。
       final userOverride = UserOverride(
         name: title,
         updateInterval: 12,
@@ -1376,20 +1407,59 @@ class _ManualFreeProfilesSheetState
         enableFragment: neededFeatures?.contains('fragment'),
       );
 
-      // 实际添加仍然使用 Hiddify 原版添加流程。
       await ref.read(addProfileNotifierProvider.notifier).addManual(
             url: profile.sublink,
             userOverride: userOverride,
           );
     } catch (error, stackTrace) {
-      debugPrint('添加免费配置失败：$error\n$stackTrace');
+      debugPrint('添加免费订阅失败：$error\n$stackTrace');
     }
   }
 
-  // ============================================================
-  // 列表界面
-  // ============================================================
+  // 添加单节点：通过原版 addConfig 保存为本地配置，并使用 tag 作为名称。
+  Future<void> _addSingleNode(Map<String, dynamic> node) async {
+    final isChinese =
+        ref.read(localePreferencesProvider).name.startsWith('zh');
+    final name = _singleNodeName(node);
 
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: Text(name),
+          content: Text(
+            isChinese
+                ? '确定添加这个单节点配置吗？'
+                : 'Do you want to add this single-node profile?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(isChinese ? '取消' : 'Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(isChinese ? '确认' : 'Confirm'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed != true || !mounted) return;
+    ref.read(bottomSheetsNotifierProvider.notifier).showAddProfile();
+
+    try {
+      await ref.read(addProfileNotifierProvider.notifier).addConfig(
+            jsonEncode(node),
+            name: name,
+          );
+    } catch (error, stackTrace) {
+      debugPrint('添加单节点失败：$error\n$stackTrace');
+    }
+  }
+
+  // 列表界面。
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -1431,7 +1501,6 @@ class _ManualFreeProfilesSheetState
                 ],
               ),
             ),
-
             Divider(
               height: 1,
               color: theme.colorScheme.outlineVariant,
@@ -1440,9 +1509,7 @@ class _ManualFreeProfilesSheetState
             // 加载状态。
             if (_loading)
               const Expanded(
-                child: Center(
-                  child: CircularProgressIndicator(),
-                ),
+                child: Center(child: CircularProgressIndicator()),
               )
 
             // 错误状态。
@@ -1454,15 +1521,9 @@ class _ManualFreeProfilesSheetState
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(
-                          Icons.cloud_off_outlined,
-                          size: 42,
-                        ),
+                        const Icon(Icons.cloud_off_outlined, size: 42),
                         const SizedBox(height: 12),
-                        Text(
-                          _error!,
-                          textAlign: TextAlign.center,
-                        ),
+                        Text(_error!, textAlign: TextAlign.center),
                         const SizedBox(height: 16),
                         FilledButton.icon(
                           onPressed: _loadProfiles,
@@ -1475,7 +1536,7 @@ class _ManualFreeProfilesSheetState
                 ),
               )
 
-            // 免费配置列表。
+            // 订阅和单节点混合列表。
             else
               Expanded(
                 child: LayoutBuilder(
@@ -1494,25 +1555,64 @@ class _ManualFreeProfilesSheetState
                         mainAxisExtent: 72,
                       ),
                       itemBuilder: (context, index) {
-                        final profile = _profiles[index];
-/*
-                        return FreeBtn(
-                          freeProfile: profile,
-                          onTap: () => _addProfile(profile),
+                        final item = _profiles[index];
+
+                        // 订阅项目继续使用原来的 FreeBtn 样式。
+                        if (item.subscription != null) {
+                          final profile = item.subscription!;
+                          return FreeBtn(
+                            freeProfile: profile,
+                            onTap: () {
+                              _addSubscriptionProfile(profile);
+                            },
+                          );
+                        }
+
+                        // 单节点显示 tag 名称，点击后走 addConfig。
+                        final node = item.singleNode!;
+                        return Card(
+                          margin: EdgeInsets.zero,
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: () => _addSingleNode(node),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.hub_outlined),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          _singleNodeName(node),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: theme.textTheme.bodyMedium,
+                                        ),
+                                        Text(
+                                          isChinese ? '单节点' : 'Single node',
+                                          style: theme.textTheme.bodySmall
+                                              ?.copyWith(
+                                            color: theme.colorScheme
+                                                .onSurfaceVariant,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
                         );
-*/
-                        return FreeBtn(
-                          freeProfile: profile,
-                          onTap: () {
-                            // 先执行原来的添加配置逻辑
-                            _addProfile(profile);
-                            // 关闭当前免费配置列表
-                            //Navigator.of(context).pop();
-
-                          },
-                        );
-
-
                       },
                     );
                   },

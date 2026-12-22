@@ -491,7 +491,7 @@ static String replaceSubscriptionDomain(
 // 测试地址以后只需要修改这里。
 // ============================================================
 
-static const String manualFreeProfilesUrl = 'http://127.0.0.1/111.txt';
+static const String manualFreeProfilesUrl = 'http://127.0.0.1/222.txt';
 
 // 点击主页右上角 + 号时，打开免费配置底部弹窗。
 static Future<void> showManualFreeProfiles(

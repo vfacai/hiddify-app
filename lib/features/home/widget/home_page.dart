@@ -7,8 +7,8 @@ import 'package:hiddify/core/router/go_router/helper/active_breakpoint_notifier.
 import 'package:hiddify/core/router/bottom_sheets/bottom_sheets_notifier.dart';
 import 'package:hiddify/features/connection/notifier/connection_notifier.dart';
 import 'package:hiddify/features/home/widget/connection_button.dart';
-import 'package:hiddify/features/member/member_page.dart' hide debugPrint;
 import 'package:hiddify/features/home/widget/local_proxy_hint.dart';
+import 'package:hiddify/features/member/member_page.dart' hide debugPrint;
 import 'package:hiddify/features/home/widget/switch_profile_hint.dart';
 import 'package:hiddify/features/profile/notifier/active_profile_notifier.dart';
 import 'package:hiddify/features/profile/widget/profile_tile.dart';
@@ -18,6 +18,9 @@ import 'package:hiddify/gen/assets.gen.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sliver_tools/sliver_tools.dart';
+
+//点击右上角 +，直接进入原版免费配置列表
+import 'package:hiddify/features/profile/notifier/profile_notifier.dart';
 
 class HomePage extends HookConsumerWidget {
   const HomePage({super.key});
@@ -70,10 +73,27 @@ class HomePage extends HookConsumerWidget {
             child: IconButton(
               icon: Icon(Icons.add_rounded, color: theme.colorScheme.primary),
               //原来onPressed: () => ref.read(bottomSheetsNotifierProvider.notifier).showAddProfile(),
+              
               onPressed: () {
                 debugPrint('首頁右上角 + 號被點擊了');
+                  MemberPage.showManualFreeProfiles(context, ref);
+
                 ref.read(bottomSheetsNotifierProvider.notifier).showAddProfile();
               },  
+              
+              /*自动打开免费
+              onPressed: () {
+                debugPrint('首页右上角 + 号被点击了');
+
+                // 先打开原版添加配置窗口
+                ref.read(bottomSheetsNotifierProvider.notifier).showAddProfile();
+
+                // 等窗口初始化并开始监听状态后，自动打开 Free 开关
+                Future.delayed(const Duration(milliseconds: 300), () {
+                  ref.read(freeSwitchNotifierProvider.notifier).onChange(true);
+                });
+              },          
+              */
 
             ),
           ),
@@ -173,7 +193,7 @@ class HomePage extends HookConsumerWidget {
                                       child: Column(
                                         mainAxisSize: MainAxisSize.min,
                                         mainAxisAlignment: MainAxisAlignment.center,
-                                        children: [ConnectionButton(), ActiveProxyDelayIndicator(), const ConnectionDuration()],
+                                        children: [ ConnectionButton(), ActiveProxyDelayIndicator(), const ConnectionDuration(), ],
                                       ),
                                     ),
                                     ActiveProxyFooter(),

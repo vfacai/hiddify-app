@@ -1207,8 +1207,6 @@ class _ManualFreeProfilesSheetState
 
   bool _loading = true;
   String? _error;
-  // 正在添加配置时显示进度遮罩，并阻止重复点击。
-  bool _isAdding = false;
 
   @override
   void initState() {
@@ -1315,7 +1313,8 @@ class _ManualFreeProfilesSheetState
 
       setState(() {
         _loading = false;
-        _error = '获取配置失败：$error';
+        //_error = '获取配置失败：$error';
+        _error = '获取配置失败【Failed to get configuration】';
       });
     }
   }
@@ -1325,17 +1324,17 @@ class _ManualFreeProfilesSheetState
   // ============================================================
 
   Future<void> _addProfile(FreeProfile profile) async {
-    // 添加过程中不允许重复触发。
-    if (_isAdding) return;
-
     final locale = ref.read(localePreferencesProvider);
     final isFa = locale.name == AppLocale.fa.name;
+    final isZh = locale.name.toLowerCase().contains('zh');
 
     final title = profile.title.en;
     final consent = isFa ? profile.consent.fa : profile.consent.en;
 
-    // 使用原有确认弹窗，用户确认后才开始显示添加进度。
+    
+    // 使用确认弹窗，用户确认后才添加。
     final confirmed = await showDialog<bool>(
+      
       context: context,
       builder: (dialogContext) {
         return AlertDialog(
@@ -1346,23 +1345,20 @@ class _ManualFreeProfilesSheetState
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogContext, false),
-              child: Text(isFa ? 'لغو' : '取消'),
+              child: Text(isFa ? 'لغو' : (isZh ? '取消' : 'Cancel')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(dialogContext, true),
-              child: Text(isFa ? 'تأیید' : '确认'),
+              child: Text(isFa ? 'تأیید' : (isZh ? '确认' : 'Confirm')),
             ),
           ],
+
         );
       },
     );
-
+    
     if (confirmed != true || !mounted) return;
-
-    // 避免与 Hiddify 原版正在进行的添加任务冲突。
-    if (ref.read(addProfileNotifierProvider).isLoading) return;
-
-    setState(() => _isAdding = true);
+    ref.read(bottomSheetsNotifierProvider.notifier).showAddProfile();
 
     try {
       final neededFeatures = profile.neededFeatures;
@@ -1380,18 +1376,13 @@ class _ManualFreeProfilesSheetState
         enableFragment: neededFeatures?.contains('fragment'),
       );
 
-      // 实际添加仍然使用 Hiddify 原版流程；成功/失败提示也继续由原版负责。
+      // 实际添加仍然使用 Hiddify 原版添加流程。
       await ref.read(addProfileNotifierProvider.notifier).addManual(
             url: profile.sublink,
             userOverride: userOverride,
           );
     } catch (error, stackTrace) {
-      debugPrint('添加免费配置失败：$error\\n$stackTrace');
-    } finally {
-      // 无论成功还是失败，都移除进度遮罩，保留原有列表。
-      if (mounted) {
-        setState(() => _isAdding = false);
-      }
+      debugPrint('添加免费配置失败：$error\n$stackTrace');
     }
   }
 
@@ -1405,159 +1396,131 @@ class _ManualFreeProfilesSheetState
     final isChinese =
         ref.watch(localePreferencesProvider).name.startsWith('zh');
 
-    return Stack(
-      children: [
-        FractionallySizedBox(
-          heightFactor: 0.82,
-          child: Container(
-            decoration: BoxDecoration(
-              color: theme.colorScheme.surface,
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(22),
-              ),
-            ),
-            child: Column(
-              children: [
-                // 顶部标题栏。
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 16, 12, 12),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          isChinese ? '免费配置' : 'Free Profiles',
-                          style: theme.textTheme.titleLarge,
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: isChinese ? '刷新' : 'Refresh',
-                        onPressed: (_loading || _isAdding) ? null : _loadProfiles,
-                        icon: const Icon(Icons.refresh),
-                      ),
-                      IconButton(
-                        tooltip: isChinese ? '关闭' : 'Close',
-                        onPressed: _isAdding ? null : () => Navigator.pop(context),
-                        icon: const Icon(Icons.close),
-                      ),
-                    ],
-                  ),
-                ),
-
-                Divider(
-                  height: 1,
-                  color: theme.colorScheme.outlineVariant,
-                ),
-
-                // 加载状态。
-                if (_loading)
-                  const Expanded(
-                    child: Center(
-                      child: CircularProgressIndicator(),
-                    ),
-                  )
-
-                // 错误状态。
-                else if (_error != null)
-                  Expanded(
-                    child: Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(
-                              Icons.cloud_off_outlined,
-                              size: 42,
-                            ),
-                            const SizedBox(height: 12),
-                            Text(
-                              _error!,
-                              textAlign: TextAlign.center,
-                            ),
-                            const SizedBox(height: 16),
-                            FilledButton.icon(
-                              onPressed: _isAdding ? null : _loadProfiles,
-                              icon: const Icon(Icons.refresh),
-                              label: Text(isChinese ? '重新加载' : 'Retry'),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  )
-
-                // 免费配置列表。
-                else
-                  Expanded(
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        final crossAxisCount =
-                            constraints.maxWidth < 560 ? 1 : 2;
-
-                        return GridView.builder(
-                          padding: const EdgeInsets.all(16),
-                          itemCount: _profiles.length,
-                          gridDelegate:
-                              SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount: crossAxisCount,
-                            mainAxisSpacing: 8,
-                            crossAxisSpacing: 8,
-                            mainAxisExtent: 72,
-                          ),
-                          itemBuilder: (context, index) {
-                            final profile = _profiles[index];
-
-                            return FreeBtn(
-                              freeProfile: profile,
-                              onTap: _isAdding ? () {} : () => _addProfile(profile),
-                            );
-                          },
-                        );
-                      },
-                    ),
-                  ),
-              ],
-            ),
+    return FractionallySizedBox(
+      heightFactor: 0.82,
+      child: Container(
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surface,
+          borderRadius: const BorderRadius.vertical(
+            top: Radius.circular(22),
           ),
         ),
+        child: Column(
+          children: [
+            // 顶部标题栏。
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 12, 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      isChinese ? '免费配置' : 'Free Profiles',
+                      style: theme.textTheme.titleLarge,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: isChinese ? '刷新' : 'Refresh',
+                    onPressed: _loading ? null : _loadProfiles,
+                    icon: const Icon(Icons.refresh),
+                  ),
+                  IconButton(
+                    tooltip: isChinese ? '关闭' : 'Close',
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+            ),
 
-        // 添加过程中覆盖整个列表，显示半透明遮罩和转圈动画。
-        if (_isAdding)
-          Positioned.fill(
-            child: AbsorbPointer(
-              child: Container(
-                color: Colors.black54,
+            Divider(
+              height: 1,
+              color: theme.colorScheme.outlineVariant,
+            ),
+
+            // 加载状态。
+            if (_loading)
+              const Expanded(
                 child: Center(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 32,
-                      vertical: 26,
-                    ),
-                    decoration: BoxDecoration(
-                      color: theme.colorScheme.surface,
-                      borderRadius: BorderRadius.circular(16),
-                    ),
+                  child: CircularProgressIndicator(),
+                ),
+              )
+
+            // 错误状态。
+            else if (_error != null)
+              Expanded(
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const SizedBox(
-                          width: 34,
-                          height: 34,
-                          child: CircularProgressIndicator(strokeWidth: 3),
+                        const Icon(
+                          Icons.cloud_off_outlined,
+                          size: 42,
                         ),
-                        const SizedBox(height: 18),
+                        const SizedBox(height: 12),
                         Text(
-                          isChinese ? '正在添加……' : 'Adding…',
-                          style: theme.textTheme.titleMedium,
+                          _error!,
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 16),
+                        FilledButton.icon(
+                          onPressed: _loadProfiles,
+                          icon: const Icon(Icons.refresh),
+                          label: Text(isChinese ? '重新加载' : 'Retry'),
                         ),
                       ],
                     ),
                   ),
                 ),
+              )
+
+            // 免费配置列表。
+            else
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final crossAxisCount =
+                        constraints.maxWidth < 560 ? 1 : 2;
+
+                    return GridView.builder(
+                      padding: const EdgeInsets.all(16),
+                      itemCount: _profiles.length,
+                      gridDelegate:
+                          SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: crossAxisCount,
+                        mainAxisSpacing: 8,
+                        crossAxisSpacing: 8,
+                        mainAxisExtent: 72,
+                      ),
+                      itemBuilder: (context, index) {
+                        final profile = _profiles[index];
+/*
+                        return FreeBtn(
+                          freeProfile: profile,
+                          onTap: () => _addProfile(profile),
+                        );
+*/
+                        return FreeBtn(
+                          freeProfile: profile,
+                          onTap: () {
+                            // 先执行原来的添加配置逻辑
+                            _addProfile(profile);
+                            // 关闭当前免费配置列表
+                            //Navigator.of(context).pop();
+
+                          },
+                        );
+
+
+                      },
+                    );
+                  },
+                ),
               ),
-            ),
-          ),
-      ],
+          ],
+        ),
+      ),
     );
   }
 }

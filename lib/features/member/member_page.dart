@@ -27,6 +27,8 @@ import 'package:hiddify/gen/translations.g.dart';
 import 'package:hiddify/features/profile/data/profile_data_providers.dart';
 import 'package:hiddify/features/profile/model/profile_entity.dart';
 
+
+import 'package:hiddify/features/profile/add/widgets/free_btn.dart';
 // ============================================================
 // 会员启动及远程配置模块
 // ============================================================
@@ -484,7 +486,26 @@ static String replaceSubscriptionDomain(
 
 
 
+// ============================================================
+// 手动免费配置列表
+// 测试地址以后只需要修改这里。
+// ============================================================
 
+static const String manualFreeProfilesUrl = 'http://127.0.0.1/111.txt';
+
+// 点击主页右上角 + 号时，打开免费配置底部弹窗。
+static Future<void> showManualFreeProfiles(
+  BuildContext context,
+  WidgetRef ref,
+) async {
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: Colors.transparent,
+    builder: (_) => const ManualFreeProfilesSheet(),
+  );
+}
 
 
 
@@ -501,6 +522,7 @@ static String replaceSubscriptionDomain(
 
 static Future<bool> addAutoFreeProfile(WidgetRef ref) async {
   final sourceUrl = autoProfilesUrl.trim();
+  debugPrint('自动添加配置链接'+sourceUrl);
   if (sourceUrl.isEmpty) {
     throw StateError('远程自动免费配置地址尚未设置');
   }
@@ -516,7 +538,8 @@ static Future<bool> addAutoFreeProfile(WidgetRef ref) async {
     );
 
     if (response.statusCode != 200) {
-      throw Exception('免费配置列表请求失败：HTTP ${response.statusCode}');
+      //throw Exception('免费配置列表请求失败：HTTP ${response.statusCode}');
+      throw Exception('免费配置列表请求失败');
     }
 
     // Dio 可能直接返回 JSON Map，也可能返回 JSON 字符串，两种情况都兼容。
@@ -689,15 +712,15 @@ static Future<bool> initializeAndAddAutoFreeProfile(
   if (!context.mounted) return false;
 
   final errorMessage = failure is TimeoutException
-      ? (isChinese ? '自动获取免费配置超时（30 秒）。' : 'Automatic profile setup timed out (30 seconds).')
+      ? (isChinese ? '自动获取免费配置超时。' : 'Automatic profile setup timed out.')
       : (isChinese
-          ? '自动添加免费配置失败：$failure'
-          : 'Failed to add a free profile automatically: $failure');
+          ? '自动添加免费配置失败'
+          : 'Failed to add a free profile automatically');
 
   ref.read(inAppNotificationControllerProvider).showErrorToast(errorMessage);
 
   // 稍作延迟，避免错误提示和手动添加窗口同时出现造成视觉冲突。
-  await Future.delayed(const Duration(milliseconds: 500));
+  await Future.delayed(const Duration(milliseconds: 4000));
   if (context.mounted) {
     await ref.read(bottomSheetsNotifierProvider.notifier).showAddProfile();
   }
@@ -1143,6 +1166,339 @@ class ConnectionDuration extends HookConsumerWidget {
                 fontWeight: FontWeight.w500,
               ),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+// ============================================================
+// 独立免费配置列表
+// 下载、解析、地区筛选、显示和添加全部在这里完成。
+// 不修改 Hiddify 原版 FreeProfilesNotifier。
+// ============================================================
+
+class ManualFreeProfilesSheet extends ConsumerStatefulWidget {
+  const ManualFreeProfilesSheet({super.key});
+
+  @override
+  ConsumerState<ManualFreeProfilesSheet> createState() =>
+      _ManualFreeProfilesSheetState();
+}
+
+class _ManualFreeProfilesSheetState
+    extends ConsumerState<ManualFreeProfilesSheet> {
+  List<FreeProfile> _profiles = [];
+
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadProfiles();
+  }
+
+  // ============================================================
+  // 下载并解析免费配置 JSON
+  // ============================================================
+
+  Future<void> _loadProfiles() async {
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
+
+    try {
+      final url = MemberPage.manualFreeProfilesUrl;
+
+      // 请求测试地址，45 秒超时。
+      final response = await ref
+          .read(httpClientProvider)
+          .get(url)
+          .timeout(const Duration(seconds: 45));
+
+      if (response.statusCode != 200) {
+        throw Exception('HTTP ${response.statusCode}');
+      }
+
+      // 兼容 Dio 返回 Map 或 JSON 字符串。
+      final responseData = response.data;
+
+      final Map<String, dynamic> json = responseData is Map
+          ? Map<String, dynamic>.from(responseData)
+          : jsonDecode(responseData.toString()) as Map<String, dynamic>;
+
+      final rawProfiles = json['profiles'];
+
+      if (rawProfiles is! List) {
+        throw const FormatException('配置文件缺少 profiles 数据');
+      }
+
+      // 中文语言时，将 zh 字段复制到模型使用的 en 字段。
+      final isChinese =
+          ref.read(localePreferencesProvider).name.startsWith('zh');
+
+      if (isChinese) {
+        for (final item in rawProfiles) {
+          if (item is! Map) continue;
+
+          for (final key in ['title', 'consent']) {
+            final value = item[key];
+
+            if (value is Map &&
+                value['zh'] != null &&
+                value['zh'].toString().isNotEmpty) {
+              value['en'] = value['zh'];
+            }
+          }
+
+          final tags = item['tags'];
+
+          if (tags is Map &&
+              tags['zh'] is List &&
+              (tags['zh'] as List).isNotEmpty) {
+            tags['en'] = tags['zh'];
+          }
+        }
+      }
+
+      // 使用 Hiddify 原版免费配置数据模型解析。
+      final allProfiles = FreeProfilesModel.fromJson(json).profiles;
+
+      // 按当前地区筛选，保留通用配置。
+      final region = ref.read(ConfigOptions.region);
+
+      final profiles = allProfiles
+          .where(
+            (profile) =>
+                profile.region.contains(region.name) ||
+                profile.region.isEmpty,
+          )
+          .toList();
+
+      if (!mounted) return;
+
+      setState(() {
+        _profiles = profiles;
+        _loading = false;
+
+        if (profiles.isEmpty) {
+          _error = isChinese
+              ? '当前地区没有可用的免费配置'
+              : 'No free profiles available in your region.';
+        }
+      });
+    } catch (error, stackTrace) {
+      debugPrint('获取免费配置列表失败：$error\n$stackTrace');
+
+      if (!mounted) return;
+
+      setState(() {
+        _loading = false;
+        _error = '获取配置失败：$error';
+      });
+    }
+  }
+
+  // ============================================================
+  // 点击配置后的确认弹窗和添加操作
+  // ============================================================
+
+  Future<void> _addProfile(FreeProfile profile) async {
+    final locale = ref.read(localePreferencesProvider);
+    final isFa = locale.name == AppLocale.fa.name;
+
+    final title = profile.title.en;
+    final consent = isFa ? profile.consent.fa : profile.consent.en;
+
+    // 使用确认弹窗，用户确认后才添加。
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: Text(title),
+          content: SingleChildScrollView(
+            child: Text(consent),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(isFa ? 'لغو' : '取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(isFa ? 'تأیید' : '确认'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    try {
+      final neededFeatures = profile.neededFeatures;
+
+      // 保持 Hiddify 原版配置参数。
+      final userOverride = UserOverride(
+        name: title,
+        updateInterval: 12,
+        extraSecurity:
+            neededFeatures?.contains('psiphon_over_proxies') == true
+                ? 'psiphon'
+                : neededFeatures?.contains('warp_over_proxies') == true
+                    ? 'warp'
+                    : null,
+        enableFragment: neededFeatures?.contains('fragment'),
+      );
+
+      // 实际添加仍然使用 Hiddify 原版添加流程。
+      await ref.read(addProfileNotifierProvider.notifier).addManual(
+            url: profile.sublink,
+            userOverride: userOverride,
+          );
+    } catch (error, stackTrace) {
+      debugPrint('添加免费配置失败：$error\n$stackTrace');
+    }
+  }
+
+  // ============================================================
+  // 列表界面
+  // ============================================================
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isChinese =
+        ref.watch(localePreferencesProvider).name.startsWith('zh');
+
+    return FractionallySizedBox(
+      heightFactor: 0.82,
+      child: Container(
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surface,
+          borderRadius: const BorderRadius.vertical(
+            top: Radius.circular(22),
+          ),
+        ),
+        child: Column(
+          children: [
+            // 顶部标题栏。
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 12, 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      isChinese ? '免费配置' : 'Free Profiles',
+                      style: theme.textTheme.titleLarge,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: isChinese ? '刷新' : 'Refresh',
+                    onPressed: _loading ? null : _loadProfiles,
+                    icon: const Icon(Icons.refresh),
+                  ),
+                  IconButton(
+                    tooltip: isChinese ? '关闭' : 'Close',
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+            ),
+
+            Divider(
+              height: 1,
+              color: theme.colorScheme.outlineVariant,
+            ),
+
+            // 加载状态。
+            if (_loading)
+              const Expanded(
+                child: Center(
+                  child: CircularProgressIndicator(),
+                ),
+              )
+
+            // 错误状态。
+            else if (_error != null)
+              Expanded(
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.cloud_off_outlined,
+                          size: 42,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          _error!,
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 16),
+                        FilledButton.icon(
+                          onPressed: _loadProfiles,
+                          icon: const Icon(Icons.refresh),
+                          label: Text(isChinese ? '重新加载' : 'Retry'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              )
+
+            // 免费配置列表。
+            else
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final crossAxisCount =
+                        constraints.maxWidth < 560 ? 1 : 2;
+
+                    return GridView.builder(
+                      padding: const EdgeInsets.all(16),
+                      itemCount: _profiles.length,
+                      gridDelegate:
+                          SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: crossAxisCount,
+                        mainAxisSpacing: 8,
+                        crossAxisSpacing: 8,
+                        mainAxisExtent: 72,
+                      ),
+                      itemBuilder: (context, index) {
+                        final profile = _profiles[index];
+
+                        return FreeBtn(
+                          freeProfile: profile,
+                          onTap: () => _addProfile(profile),
+                        );
+                      },
+                    );
+                  },
+                ),
+              ),
           ],
         ),
       ),

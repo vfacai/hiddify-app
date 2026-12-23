@@ -1348,30 +1348,161 @@ class _ManualFreeProfilesSheetState
   // 从标题/tag 中提取远程图片地址，并移除链接后留下可显示的名称。
   // 支持 SVG、PNG、JPG、JPEG、WebP；ICO 暂不处理。
   ({String name, String? iconUrl}) _parseIconTitle(String rawTitle) {
-    final markdownLink = RegExp(r'\[([^\]]*)\]\((https?:\/\/[^)]+)\)', caseSensitive: false);
-    final urlPattern = RegExp(r'https?:\/\/[^\s\])]+?\.(?:svg|png|jpe?g|webp)(?:\?[^\s\])}]*)?(?:#[^\s\])}]*)?', caseSensitive: false);
+    final markdownLink = RegExp(
+      r'\[([^\]]*)\]\((https?:\/\/[^)]+)\)',
+      caseSensitive: false,
+    );
+    final urlPattern = RegExp(
+      r'https?:\/\/[^\s\])]+?\.(?:svg|png|jpe?g|webp)(?:\?[^\s\])}]*)?(?:#[^\s\])}]*)?',
+      caseSensitive: false,
+    );
+
     String? iconUrl;
     final markdownMatch = markdownLink.firstMatch(rawTitle);
     if (markdownMatch != null) {
       final candidate = markdownMatch.group(2)!;
-      if (urlPattern.hasMatch(candidate)) iconUrl = urlPattern.firstMatch(candidate)!.group(0);
+      if (urlPattern.hasMatch(candidate)) {
+        iconUrl = urlPattern.firstMatch(candidate)!.group(0);
+      }
     }
     iconUrl ??= urlPattern.firstMatch(rawTitle)?.group(0);
+
     var name = rawTitle.replaceAll(markdownLink, ' ');
-    if (iconUrl != null) name = name.replaceAll(iconUrl, ' ');
+    if (iconUrl != null) {
+      name = name.replaceAll(iconUrl, ' ');
+    }
     name = name.replaceAll(RegExp(r'\s+'), ' ').trim();
-    name = name.replaceAll(RegExp(r'^[|·,，、\-]+|[|·,，、\-]+
+    name = name.replaceAll(RegExp(r'^[|·,，、\-]+|[|·,，、\-]+$'), '').trim();
+
+    return (name: name.isEmpty ? 'Profile' : name, iconUrl: iconUrl);
+  }
+
+  // 加载远程图片，失败时回退到对应默认图标。
+  Widget _buildRemoteIcon(String? iconUrl, IconData fallback) {
+    const size = 34.0;
+    if (iconUrl == null) return Icon(fallback, size: size);
+
+    final extension = Uri.tryParse(iconUrl)?.path.toLowerCase().split('.').last ?? '';
+    if (extension == 'svg') {
+      return SizedBox(
+        width: size,
+        height: size,
+        child: SvgPicture.network(
+          iconUrl,
+          width: size,
+          height: size,
+          fit: BoxFit.contain,
+          placeholderBuilder: (_) => Icon(fallback, size: size),
+          errorBuilder: (_, __, ___) => Icon(fallback, size: size),
+        ),
+      );
+    }
+
+    return Image.network(
+      iconUrl,
+      width: size,
+      height: size,
+      fit: BoxFit.contain,
+      errorBuilder: (_, __, ___) => Icon(fallback, size: size),
+    );
+  }
+
+  // 订阅卡片沿用原 FreeBtn 的样式和点击逻辑，并增加远程图标。
+  Widget _buildSubscriptionCard(FreeProfile profile) {
+    final locale = ref.watch(localePreferencesProvider);
+    final isFa = locale.name == AppLocale.fa.name;
+    final title = isFa ? profile.title.fa : profile.title.en;
+    final tags = isFa ? profile.tags.fa : profile.tags.en;
+    final parsedTitle = _parseIconTitle(title);
+    final theme = Theme.of(context);
+
+    return Material(
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        onTap: () => _addSubscriptionProfile(profile),
+        borderRadius: BorderRadius.circular(18),
+        child: Container(
+          height: 72,
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: theme.colorScheme.outlineVariant),
+          ),
+          child: Row(
+            children: [
+              _buildRemoteIcon(parsedTitle.iconUrl, Icons.cloud_outlined),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      parsedTitle.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        color: theme.colorScheme.onSurface,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      tags.join(' · '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (profile.neededFeatures != null)
+                Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (profile.neededFeatures!.contains('warp_over_proxies'))
+                      Icon(Icons.add_moderator, size: 13, color: theme.colorScheme.primary),
+                    if (profile.neededFeatures!.contains('psiphon_over_proxies'))
+                      Icon(Icons.add_moderator, size: 13, color: theme.colorScheme.primary),
+                    if (profile.neededFeatures!.contains('fragment'))
+                      Icon(Icons.content_cut, size: 13, color: theme.colorScheme.primary),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // 获取单节点显示名称：提取图标链接后，只返回可见名称。
   String _singleNodeName(Map<String, dynamic> node) {
     final outbounds = node['outbounds'];
     if (outbounds is List) {
       for (final outbound in outbounds) {
         if (outbound is Map) {
           final tag = outbound['tag']?.toString().trim() ?? '';
-          if (tag.isNotEmpty) return tag;
+          if (tag.isNotEmpty) return _parseIconTitle(tag).name;
         }
       }
     }
     return 'Single Node';
+  }
+
+  // 获取单节点 tag 中的图标链接。
+  String? _singleNodeIconUrl(Map<String, dynamic> node) {
+    final outbounds = node['outbounds'];
+    if (outbounds is List) {
+      for (final outbound in outbounds) {
+        if (outbound is Map) {
+          final tag = outbound['tag']?.toString().trim() ?? '';
+          if (tag.isNotEmpty) return _parseIconTitle(tag).iconUrl;
+        }
+      }
+    }
+    return null;
   }
 
   // 添加订阅：继续使用 Hiddify 原版 addManual 流程。

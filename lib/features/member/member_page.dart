@@ -35,6 +35,10 @@ import 'package:hiddify/features/profile/model/profile_entity.dart';
 // ============================================================
 
 class MemberPage {
+  // VIP 状态开关：false 表示未开通 VIP，true 表示已开通 VIP。
+  // 后续接入真实会员系统时，只需要将这里替换为实际 VIP 状态。
+  static const bool isVip = false;
+
   // 启动时调用：远程配置成功才显示原版 Hiddify 页面。
   static Widget startupGate({required Widget child}) {
     return MemberStartupGate(child: child);
@@ -1436,6 +1440,39 @@ class _ManualFreeProfilesSheetState
     );
   }
 
+  // 未开通 VIP 时显示提示，不执行配置添加。
+  Future<void> _showVipRequiredMessage() async {
+    final isChinese =
+        ref.read(localePreferencesProvider).name.startsWith('zh');
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(isChinese ? 'VIP 会员专属' : 'VIP Members Only'),
+        content: Text(
+          isChinese
+              ? '该配置仅限 VIP 会员使用，请开通 VIP 后再添加。'
+              : 'This profile is available to VIP members only. Please become a VIP member to use it.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(isChinese ? '知道了' : 'OK'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // 统一处理付费配置点击：非 VIP 只提示，VIP 才执行原添加流程。
+  void _handlePaidProfileTap(Future<void> Function() addProfile) {
+    if (!MemberPage.isVip) {
+      _showVipRequiredMessage();
+      return;
+    }
+    addProfile();
+  }
+
   // 订阅卡片沿用原 FreeBtn 的样式和点击逻辑，并增加远程图标。
   Widget _buildSubscriptionCard(FreeProfile profile) {
     final locale = ref.watch(localePreferencesProvider);
@@ -1448,7 +1485,9 @@ class _ManualFreeProfilesSheetState
     return Material(
       borderRadius: BorderRadius.circular(18),
       child: InkWell(
-        onTap: () => _addSubscriptionProfile(profile),
+        onTap: () => _handlePaidProfileTap(
+          () => _addSubscriptionProfile(profile),
+        ),
         borderRadius: BorderRadius.circular(18),
         child: Container(
           height: 72,
@@ -1498,6 +1537,16 @@ class _ManualFreeProfilesSheetState
                     if (profile.neededFeatures!.contains('fragment'))
                       Icon(Icons.content_cut, size: 13, color: theme.colorScheme.primary),
                   ],
+                ),
+              // 未开通 VIP 时，在卡片右侧显示锁图标。
+              if (!MemberPage.isVip)
+                Padding(
+                  padding: const EdgeInsets.only(left: 8),
+                  child: Icon(
+                    Icons.lock_outline,
+                    size: 20,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
                 ),
             ],
           ),
@@ -1742,7 +1791,9 @@ class _ManualFreeProfilesSheetState
                           margin: EdgeInsets.zero,
                           clipBehavior: Clip.antiAlias,
                           child: InkWell(
-                            onTap: () => _addSingleNode(node),
+                            onTap: () => _handlePaidProfileTap(
+                              () => _addSingleNode(node),
+                            ),
                             child: Padding(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 12,
@@ -1779,6 +1830,16 @@ class _ManualFreeProfilesSheetState
                                       ],
                                     ),
                                   ),
+                                  // 未开通 VIP 时，在卡片右侧显示锁图标。
+                                  if (!MemberPage.isVip)
+                                    Padding(
+                                      padding: const EdgeInsets.only(left: 8),
+                                      child: Icon(
+                                        Icons.lock_outline,
+                                        size: 20,
+                                        color: theme.colorScheme.onSurfaceVariant,
+                                      ),
+                                    ),
                                 ],
                               ),
                             ),

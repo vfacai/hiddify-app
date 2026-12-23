@@ -11,6 +11,7 @@ import 'package:hiddify/features/profile/add/model/free_profiles_model.dart';
 import 'package:hiddify/features/profile/notifier/profile_notifier.dart';
 import 'package:hiddify/features/settings/data/config_option_repository.dart';
 import 'package:hiddify/hiddifycore/generated/v2/hcore/hcore.pb.dart';
+import 'package:hiddify/hiddifycore/hiddify_core_service_provider.dart';
 
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -37,7 +38,7 @@ import 'package:hiddify/features/profile/model/profile_entity.dart';
 class MemberPage {
   // VIP 状态开关：false 表示未开通 VIP，true 表示已开通 VIP。
   // 后续接入真实会员系统时，只需要将这里替换为实际 VIP 状态。
-  static const bool isVip = false;
+  static const bool isVip = true; //
 
   // 启动时调用：远程配置成功才显示原版 Hiddify 页面。
   static Widget startupGate({required Widget child}) {
@@ -1189,6 +1190,88 @@ class ConnectionDuration extends HookConsumerWidget {
 
 
 
+// ============================================================
+// 生成连接专用配置
+// 1. 获取原始配置对应的 Core 完整 JSON。
+// 2. 根据远程域名替换规则修改节点服务器地址。
+// 3. 写入固定临时文件，不修改原始配置。
+// 4. 返回临时配置文件路径。
+// ============================================================
+static Future<String> generateConnectionConfig(
+  WidgetRef ref,
+  String profileId,
+) async {
+  // 获取原始配置文件路径。
+  final profilePathResolver = ref.read(profilePathResolverProvider);
+  final originalFile = profilePathResolver.file(profileId);
+
+  if (!await originalFile.exists()) {
+    throw StateError('原始配置文件不存在：${originalFile.path}');
+  }
+
+  // 让 Core 将原始配置解析成完整 JSON。
+  final core = ref.read(hiddifyCoreServiceProvider);
+  final configResult = await core
+      .generateFullConfigByPath(originalFile.path)
+      .run();
+
+  final fullConfig = configResult.match(
+    (error) => throw StateError('生成 Core 完整配置失败：$error'),
+    (content) => content,
+  );
+
+  // 解析完整 JSON。
+  final Map<String, dynamic> config =
+      jsonDecode(fullConfig) as Map<String, dynamic>;
+
+  // 递归替换所有节点 outbound 中的 server 地址。
+  void replaceNodeServers(dynamic value) {
+    if (value is Map) {
+      // 只处理具有 type 和 server 字段的 outbound 节点。
+      if (value['type'] is String && value['server'] is String) {
+        value['server'] = MemberPage.replaceSubscriptionDomain(
+          value['server'] as String,
+        );
+      }
+
+      // 继续处理嵌套对象。
+      for (final item in value.values) {
+        replaceNodeServers(item);
+      }
+    } else if (value is List) {
+      // 继续处理数组中的对象。
+      for (final item in value) {
+        replaceNodeServers(item);
+      }
+    }
+  }
+
+  replaceNodeServers(config);
+
+  // 获取固定临时文件，每次连接时覆盖。
+  final tempFile = profilePathResolver.tempFile('connection_temp');
+
+  await tempFile.parent.create(recursive: true);
+
+  // 写入替换后的完整配置。
+  await tempFile.writeAsString(
+    const JsonEncoder.withIndent('  ').convert(config),
+    flush: true,
+  );
+
+  debugPrint('连接临时配置已生成：${tempFile.path}');
+
+  return tempFile.path;
+}
+
+
+
+
+
+
+
+
+
 
 
 
@@ -1856,3 +1939,9 @@ class _ManualFreeProfilesSheetState
     );
   }
 }
+
+
+
+
+
+

@@ -15,6 +15,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'package:flutter_hooks/flutter_hooks.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:gap/gap.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hiddify/core/router/go_router/helper/active_breakpoint_notifier.dart';
@@ -27,8 +28,6 @@ import 'package:hiddify/gen/translations.g.dart';
 import 'package:hiddify/features/profile/data/profile_data_providers.dart';
 import 'package:hiddify/features/profile/model/profile_entity.dart';
 
-
-import 'package:hiddify/features/profile/add/widgets/free_btn.dart';
 // ============================================================
 // 会员启动及远程配置模块
 // ============================================================
@@ -1332,12 +1331,12 @@ class _ManualFreeProfilesSheetState
         _loading = false;
         if (loadedProfiles.isEmpty) {
           _error = isChinese
-              ? '当前地区没有可用的免费配置'
-              : 'No free profiles available in your region.';
+              ? '当前地区没有可用的付费配置'
+              : 'No paid profiles available in your region.';
         }
       });
     } catch (error, stackTrace) {
-      debugPrint('获取免费配置列表失败：$error\n$stackTrace');
+      debugPrint('获取付费配置列表失败：$error\n$stackTrace');
       if (!mounted) return;
       setState(() {
         _loading = false;
@@ -1346,7 +1345,22 @@ class _ManualFreeProfilesSheetState
     }
   }
 
-  // 获取单节点显示名称：优先使用第一个有效 outbound 的 tag。
+  // 从标题/tag 中提取远程图片地址，并移除链接后留下可显示的名称。
+  // 支持 SVG、PNG、JPG、JPEG、WebP；ICO 暂不处理。
+  ({String name, String? iconUrl}) _parseIconTitle(String rawTitle) {
+    final markdownLink = RegExp(r'\[([^\]]*)\]\((https?:\/\/[^)]+)\)', caseSensitive: false);
+    final urlPattern = RegExp(r'https?:\/\/[^\s\])]+?\.(?:svg|png|jpe?g|webp)(?:\?[^\s\])}]*)?(?:#[^\s\])}]*)?', caseSensitive: false);
+    String? iconUrl;
+    final markdownMatch = markdownLink.firstMatch(rawTitle);
+    if (markdownMatch != null) {
+      final candidate = markdownMatch.group(2)!;
+      if (urlPattern.hasMatch(candidate)) iconUrl = urlPattern.firstMatch(candidate)!.group(0);
+    }
+    iconUrl ??= urlPattern.firstMatch(rawTitle)?.group(0);
+    var name = rawTitle.replaceAll(markdownLink, ' ');
+    if (iconUrl != null) name = name.replaceAll(iconUrl, ' ');
+    name = name.replaceAll(RegExp(r'\s+'), ' ').trim();
+    name = name.replaceAll(RegExp(r'^[|·,，、\-]+|[|·,，、\-]+
   String _singleNodeName(Map<String, dynamic> node) {
     final outbounds = node['outbounds'];
     if (outbounds is List) {
@@ -1358,6 +1372,384 @@ class _ManualFreeProfilesSheetState
       }
     }
     return 'Single Node';
+  }
+
+  // 添加订阅：继续使用 Hiddify 原版 addManual 流程。
+  Future<void> _addSubscriptionProfile(FreeProfile profile) async {
+    final locale = ref.read(localePreferencesProvider);
+    final isFa = locale.name == AppLocale.fa.name;
+    final isZh = locale.name.toLowerCase().contains('zh');
+    final title = _parseIconTitle(profile.title.en).name;
+    final consent = isFa ? profile.consent.fa : profile.consent.en;
+
+    // 保留原有确认弹窗。
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: Text(title),
+          content: SingleChildScrollView(child: Text(consent)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(isFa ? 'لغو' : (isZh ? '取消' : 'Cancel')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(isFa ? 'تأیید' : (isZh ? '确认' : 'Confirm')),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed != true || !mounted) return;
+    ref.read(bottomSheetsNotifierProvider.notifier).showAddProfile();
+
+    try {
+      final neededFeatures = profile.neededFeatures;
+      // 保留原有更新间隔及 Psiphon/WARP/Fragment 设置。
+      final userOverride = UserOverride(
+        name: title,
+        updateInterval: 12,
+        extraSecurity:
+            neededFeatures?.contains('psiphon_over_proxies') == true
+                ? 'psiphon'
+                : neededFeatures?.contains('warp_over_proxies') == true
+                    ? 'warp'
+                    : null,
+        enableFragment: neededFeatures?.contains('fragment'),
+      );
+
+      await ref.read(addProfileNotifierProvider.notifier).addManual(
+            url: profile.sublink,
+            userOverride: userOverride,
+          );
+    } catch (error, stackTrace) {
+      debugPrint('添加免费订阅失败：$error\n$stackTrace');
+    }
+  }
+
+  // 添加单节点：通过原版 addConfig 保存为本地配置，并使用 tag 作为名称。
+  Future<void> _addSingleNode(Map<String, dynamic> node) async {
+    final isChinese =
+        ref.read(localePreferencesProvider).name.startsWith('zh');
+    final name = _singleNodeName(node);
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: Text(name),
+          content: Text(
+            isChinese
+                ? '确定添加这个单节点配置吗？'
+                : 'Do you want to add this single-node profile?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(isChinese ? '取消' : 'Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(isChinese ? '确认' : 'Confirm'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed != true || !mounted) return;
+    ref.read(bottomSheetsNotifierProvider.notifier).showAddProfile();
+
+    try {
+      await ref.read(addProfileNotifierProvider.notifier).addConfig(
+            jsonEncode(node),
+            name: name,
+          );
+    } catch (error, stackTrace) {
+      debugPrint('添加单节点失败：$error\n$stackTrace');
+    }
+  }
+
+  // 列表界面。
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isChinese =
+        ref.watch(localePreferencesProvider).name.startsWith('zh');
+
+    return FractionallySizedBox(
+      heightFactor: 0.82,
+      child: Container(
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surface,
+          borderRadius: const BorderRadius.vertical(
+            top: Radius.circular(22),
+          ),
+        ),
+        child: Column(
+          children: [
+            // 顶部标题栏。
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 12, 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      isChinese ? '付费配置' : 'Paid Profiles',
+                      style: theme.textTheme.titleLarge,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: isChinese ? '刷新' : 'Refresh',
+                    onPressed: _loading ? null : _loadProfiles,
+                    icon: const Icon(Icons.refresh),
+                  ),
+                  IconButton(
+                    tooltip: isChinese ? '关闭' : 'Close',
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+            ),
+            Divider(
+              height: 1,
+              color: theme.colorScheme.outlineVariant,
+            ),
+
+            // 加载状态。
+            if (_loading)
+              const Expanded(
+                child: Center(child: CircularProgressIndicator()),
+              )
+
+            // 错误状态。
+            else if (_error != null)
+              Expanded(
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.cloud_off_outlined, size: 42),
+                        const SizedBox(height: 12),
+                        Text(_error!, textAlign: TextAlign.center),
+                        const SizedBox(height: 16),
+                        FilledButton.icon(
+                          onPressed: _loadProfiles,
+                          icon: const Icon(Icons.refresh),
+                          label: Text(isChinese ? '重新加载' : 'Retry'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              )
+
+            // 订阅和单节点混合列表。
+            else
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final crossAxisCount =
+                        constraints.maxWidth < 560 ? 1 : 2;
+
+                    return GridView.builder(
+                      padding: const EdgeInsets.all(16),
+                      itemCount: _profiles.length,
+                      gridDelegate:
+                          SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: crossAxisCount,
+                        mainAxisSpacing: 8,
+                        crossAxisSpacing: 8,
+                        mainAxisExtent: 72,
+                      ),
+                      itemBuilder: (context, index) {
+                        final item = _profiles[index];
+
+                        // 订阅项目使用自定义卡片，支持标题中的远程图标。
+                        if (item.subscription != null) {
+                          return _buildSubscriptionCard(item.subscription!);
+                        }
+
+                        // 单节点显示 tag 名称，点击后走 addConfig。
+                        final node = item.singleNode!;
+                        return Card(
+                          margin: EdgeInsets.zero,
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: () => _addSingleNode(node),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              child: Row(
+                                children: [
+                                  _buildRemoteIcon(
+                                    _singleNodeIconUrl(node),
+                                    Icons.hub_outlined,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          _singleNodeName(node),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: theme.textTheme.bodyMedium,
+                                        ),
+                                        Text(
+                                          isChinese ? '单节点' : 'Single node',
+                                          style: theme.textTheme.bodySmall
+                                              ?.copyWith(
+                                            color: theme.colorScheme
+                                                .onSurfaceVariant,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    );
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+), '').trim();
+    return (name: name.isEmpty ? 'Profile' : name, iconUrl: iconUrl);
+  }
+
+  // 加载远程图片，失败时回退到对应默认图标。
+  Widget _buildRemoteIcon(String? iconUrl, IconData fallback) {
+    const size = 34.0;
+    if (iconUrl == null) return Icon(fallback, size: size);
+    final extension = Uri.tryParse(iconUrl)?.path.toLowerCase().split('.').last ?? '';
+    if (extension == 'svg') {
+      return SizedBox(
+        width: size,
+        height: size,
+        child: SvgPicture.network(
+          iconUrl,
+          width: size,
+          height: size,
+          fit: BoxFit.contain,
+          placeholderBuilder: (_) => Icon(fallback, size: size),
+          errorBuilder: (_, __, ___) => Icon(fallback, size: size),
+        ),
+      );
+    }
+    return Image.network(
+      iconUrl,
+      width: size,
+      height: size,
+      fit: BoxFit.contain,
+      errorBuilder: (_, __, ___) => Icon(fallback, size: size),
+    );
+  }
+
+  // 订阅卡片沿用原 FreeBtn 的样式和点击逻辑，并增加远程图标。
+  Widget _buildSubscriptionCard(FreeProfile profile) {
+    final locale = ref.watch(localePreferencesProvider);
+    final isFa = locale.name == AppLocale.fa.name;
+    final title = isFa ? profile.title.fa : profile.title.en;
+    final tags = isFa ? profile.tags.fa : profile.tags.en;
+    final parsedTitle = _parseIconTitle(title);
+    final theme = Theme.of(context);
+    return Material(
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        onTap: () => _addSubscriptionProfile(profile),
+        borderRadius: BorderRadius.circular(18),
+        child: Container(
+          height: 72,
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: theme.colorScheme.outlineVariant),
+          ),
+          child: Row(
+            children: [
+              _buildRemoteIcon(parsedTitle.iconUrl, Icons.cloud_outlined),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(parsedTitle.name, maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall?.copyWith(color: theme.colorScheme.onSurface)),
+                    const SizedBox(height: 4),
+                    Text(tags.join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+                  ],
+                ),
+              ),
+              if (profile.neededFeatures != null)
+                Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (profile.neededFeatures!.contains('warp_over_proxies'))
+                      Icon(Icons.add_moderator, size: 13, color: theme.colorScheme.primary),
+                    if (profile.neededFeatures!.contains('psiphon_over_proxies'))
+                      Icon(Icons.add_moderator, size: 13, color: theme.colorScheme.primary),
+                    if (profile.neededFeatures!.contains('fragment'))
+                      Icon(Icons.content_cut, size: 13, color: theme.colorScheme.primary),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // 获取单节点显示名称：提取图标链接后，只返回可见名称。
+  String _singleNodeName(Map<String, dynamic> node) {
+    final outbounds = node['outbounds'];
+    if (outbounds is List) {
+      for (final outbound in outbounds) {
+        if (outbound is Map) {
+          final tag = outbound['tag']?.toString().trim() ?? '';
+          if (tag.isNotEmpty) return _parseIconTitle(tag).name;
+        }
+      }
+    }
+    return 'Single Node';
+  }
+
+  // 获取单节点 tag 中的图标链接。
+  String? _singleNodeIconUrl(Map<String, dynamic> node) {
+    final outbounds = node['outbounds'];
+    if (outbounds is List) {
+      for (final outbound in outbounds) {
+        if (outbound is Map) {
+          final tag = outbound['tag']?.toString().trim() ?? '';
+          if (tag.isNotEmpty) return _parseIconTitle(tag).iconUrl;
+        }
+      }
+    }
+    return null;
   }
 
   // 添加订阅：继续使用 Hiddify 原版 addManual 流程。

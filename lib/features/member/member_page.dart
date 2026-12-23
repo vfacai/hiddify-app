@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:hiddify/core/http_client/http_client_provider.dart';
 import 'package:hiddify/core/notification/in_app_notification_controller.dart';
@@ -15,6 +16,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'package:flutter_hooks/flutter_hooks.dart';
+import 'package:dio/dio.dart' show ResponseType;
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:gap/gap.dart';
 import 'package:go_router/go_router.dart';
@@ -1222,6 +1224,9 @@ class _ManualFreeProfilesSheetState
   bool _loading = true;
   String? _error;
 
+  // 缓存 SVG 图标的加载任务，避免界面重建时重复请求。
+  final Map<String, Future<Uint8List?>> _svgIconCache = {};
+
   @override
   void initState() {
     super.initState();
@@ -1377,6 +1382,25 @@ class _ManualFreeProfilesSheetState
     return (name: name.isEmpty ? 'Profile' : name, iconUrl: iconUrl);
   }
 
+  // 下载 SVG 图标数据；网络请求失败时返回 null。
+  Future<Uint8List?> _loadSvgIcon(String url) {
+    return _svgIconCache.putIfAbsent(url, () async {
+      try {
+        final response = await ref.read(httpClientProvider).get<List<int>>(
+              url,
+              responseType: ResponseType.bytes,
+            );
+        final data = response.data;
+        if (response.statusCode == 200 && data != null && data.isNotEmpty) {
+          return Uint8List.fromList(data);
+        }
+      } catch (error) {
+        debugPrint('加载 SVG 图标失败：$url，$error');
+      }
+      return null;
+    });
+  }
+
   // 加载远程图片，失败时回退到对应默认图标。
   Widget _buildRemoteIcon(String? iconUrl, IconData fallback) {
     const size = 34.0;
@@ -1384,17 +1408,22 @@ class _ManualFreeProfilesSheetState
 
     final extension = Uri.tryParse(iconUrl)?.path.toLowerCase().split('.').last ?? '';
     if (extension == 'svg') {
-      return SizedBox(
-        width: size,
-        height: size,
-        child: SvgPicture.network(
-          iconUrl,
-          width: size,
-          height: size,
-          fit: BoxFit.contain,
-          placeholderBuilder: (_) => Icon(fallback, size: size),
-          errorBuilder: (_, __, ___) => Icon(fallback, size: size),
-        ),
+      return FutureBuilder<Uint8List?>(
+        future: _loadSvgIcon(iconUrl),
+        builder: (context, snapshot) {
+          final bytes = snapshot.data;
+          if (snapshot.connectionState != ConnectionState.done ||
+              bytes == null ||
+              bytes.isEmpty) {
+            return Icon(fallback, size: size);
+          }
+          return SvgPicture.memory(
+            bytes,
+            width: size,
+            height: size,
+            fit: BoxFit.contain,
+          );
+        },
       );
     }
 

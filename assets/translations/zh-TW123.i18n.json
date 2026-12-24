@@ -873,7 +873,7 @@
             "linux": "Linux 更新"
           },
           "blockAds": "攔截廣告和惡意軟體",
-          "bypassRegion": "繞過${region}的網站"
+          "bypassRegion": "繞過 $region 的網站"
         },
         "appBasedRouting": {
           "title": "依應用程式路由",
@@ -930,7 +930,7 @@
             "bypass": "繞過"
           },
           "autoSelection": {
-            "title": "依據${region}自動選擇",
+            "title": "依據 $region 自動選擇",
             "performNow": "立即更新",
             "updated": {
               "zero": "今天已更新",

@@ -51,6 +51,9 @@ class MemberPage {
 
 static String autoProfilesUrl = '';
 static String manualProfileUrl = '';
+static String manualPaidProfilesUrl = '';
+static String user_api = '';
+
 
   // 远程配置控制个人中心入口；没有配置项时默认隐藏。
   static bool showMemberCenter = false;
@@ -415,6 +418,10 @@ static void parseRemoteConfig(
       autoProfilesUrl = configValue;
     } else if (configName == '_url') {
       manualProfileUrl = configValue;
+    } else if (configName == 'manualPaidProfilesUrl') {
+      manualPaidProfilesUrl = configValue;      
+    } else if (configName == 'user_api') {
+      user_api = configValue;       
     } else if (configName == '_自动删除订阅标题关键词') {
       autoDeleteTitleKeywords = configValue.split('|');
     } else if (configName == '_自动删除订阅链接关键词') {
@@ -438,6 +445,7 @@ static void parseRemoteConfig(
   debugPrint('自动链接：$autoProfilesUrl');
   debugPrint('手动链接：$manualProfileUrl');
   debugPrint('域名替换规则：$domainReplacementRules');
+  debugPrint('付费配置地址：$manualPaidProfilesUrl');
 }
 
 
@@ -497,13 +505,14 @@ static String replaceSubscriptionDomain(
 // 测试地址以后只需要修改这里。
 // ============================================================
 
-static const String manualFreeProfilesUrl = 'http://127.0.0.1/222.txt';
 
 // 点击主页右上角 + 号时，打开付费配置底部弹窗。
 static Future<void> showManualFreeProfiles(
   BuildContext context,
 ) async {
-   debugPrint('付费配置被调用');
+   debugPrint('付费配置地址:' + manualPaidProfilesUrl);
+  if (manualPaidProfilesUrl.trim().isEmpty) return;
+  debugPrint('付费配置被调用');
 
   await showModalBottomSheet<void>(
      
@@ -1334,7 +1343,7 @@ class _ManualFreeProfilesSheetState
     }
 
     try {
-      final url = MemberPage.manualFreeProfilesUrl;
+      final url = MemberPage.manualPaidProfilesUrl;
       final response = await ref
           .read(httpClientProvider)
           .get(url)
@@ -1746,7 +1755,12 @@ class _ManualFreeProfilesSheetState
           );
     } catch (error, stackTrace) {
       debugPrint('添加免费订阅失败：$error\n$stackTrace');
+    } finally {
+      if (mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+      }
     }
+
   }
 
   // 添加单节点：通过原版 addConfig 保存为本地配置，并使用 tag 作为名称。
@@ -1817,7 +1831,11 @@ class _ManualFreeProfilesSheetState
           );
     } catch (error, stackTrace) {
       debugPrint('添加单节点失败：$error\n$stackTrace');
-    }
+    } finally {
+      if (mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+      }
+    }    
   }
 
   // 列表界面。

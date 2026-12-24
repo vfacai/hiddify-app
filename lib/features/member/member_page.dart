@@ -106,7 +106,7 @@ static String manualProfileUrl = '';
     }
   }
 
-static List<String> autoDeleteTitleKeywords = [ '关键词1', '关键词2', '关键词3', ]; 
+static List<String> autoDeleteTitleKeywords = [ '关键词1', '关键词2', 'Pattern', ]; 
 static List<String> autoDeleteUrlKeywords = [ '关键词1', '关键词2', '关键词3', ];
 
 
@@ -499,12 +499,14 @@ static String replaceSubscriptionDomain(
 
 static const String manualFreeProfilesUrl = 'http://127.0.0.1/222.txt';
 
-// 点击主页右上角 + 号时，打开免费配置底部弹窗。
+// 点击主页右上角 + 号时，打开付费配置底部弹窗。
 static Future<void> showManualFreeProfiles(
   BuildContext context,
-  WidgetRef ref,
 ) async {
+   debugPrint('付费配置被调用');
+
   await showModalBottomSheet<void>(
+     
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
@@ -512,7 +514,6 @@ static Future<void> showManualFreeProfiles(
     builder: (_) => const ManualFreeProfilesSheet(),
   );
 }
-
 
 
 
@@ -1043,9 +1044,11 @@ class _MemberStartupGateState extends ConsumerState<MemberStartupGate> {
           _checkingCache = false;
           _initialized = true;
         });
+        //await MemberPage.autoDeleteMatchingSubscriptions(ref); //自动删除配置
         return;
       }
 
+      await MemberPage.autoDeleteMatchingSubscriptions(ref); //自动删除配置
       // 缓存已过期：先正常进入首页，再在后台更新配置。
       debugPrint('本地 config.txt 已超过有效期，后台更新配置。');
       setState(() {
@@ -1697,7 +1700,30 @@ class _ManualFreeProfilesSheetState
     );
 
     if (confirmed != true || !mounted) return;
-    ref.read(bottomSheetsNotifierProvider.notifier).showAddProfile();
+    final isChinese = ref.read(localePreferencesProvider).name.startsWith('zh');
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => AlertDialog(
+        insetPadding: EdgeInsets.zero,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        content: Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            const SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(strokeWidth: 2.5),
+            ),
+            const SizedBox(width: 14),
+            Text(isChinese ? '正在添加……' : 'Adding...'),
+          ],
+        ),
+      ),
+    );
+
+
 
     try {
       final neededFeatures = profile.neededFeatures;
@@ -1754,7 +1780,35 @@ class _ManualFreeProfilesSheetState
     );
 
     if (confirmed != true || !mounted) return;
-    ref.read(bottomSheetsNotifierProvider.notifier).showAddProfile();
+    /*
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(isChinese ? '正在添加……' : 'Adding...'),
+      ),
+    );
+    */
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => AlertDialog(
+        insetPadding: EdgeInsets.zero,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        content: Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            const SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(strokeWidth: 2.5),
+            ),
+            const SizedBox(width: 14),
+            Text(isChinese ? '正在添加……' : 'Adding...'),
+          ],
+        ),
+      ),
+    );
+
 
     try {
       await ref.read(addProfileNotifierProvider.notifier).addConfig(
@@ -1940,8 +1994,6 @@ class _ManualFreeProfilesSheetState
     );
   }
 }
-
-
 
 
 

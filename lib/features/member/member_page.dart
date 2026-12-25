@@ -2059,6 +2059,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
   bool _catalogLoading = false;
   bool _showPasswordTools = false;
   bool _showEmailTools = false;
+  bool _bindingInviter = false;
 
   String _cookie = '';
   String _error = '';
@@ -2092,6 +2093,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
   final _purchaseEmailController = TextEditingController();
   final _purchasePasswordController = TextEditingController();
   final _inviteCodeController = TextEditingController();
+  final _bindInviterCodeController = TextEditingController();
   final _redeemController = TextEditingController();
   final _newEmailController = TextEditingController();
   final _currentPasswordController = TextEditingController();
@@ -2101,6 +2103,9 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
       ref.read(localePreferencesProvider).name.startsWith('zh');
 
   String _t(String zh, String en) => _isChinese ? zh : en;
+
+  bool get _hasBoundInviter =>
+      (_user['invited_by_user_id'] ?? '').toString().trim().isNotEmpty;
 
   @override
   void initState() {
@@ -2164,6 +2169,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
     _purchaseEmailController.dispose();
     _purchasePasswordController.dispose();
     _inviteCodeController.dispose();
+    _bindInviterCodeController.dispose();
     _redeemController.dispose();
     _newEmailController.dispose();
     _currentPasswordController.dispose();
@@ -2918,6 +2924,213 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
     }
   }
 
+  // 点击绑定入口：已绑定时展示推广福利，未绑定时打开邀请码输入框。
+  Future<void> _showInvitationActionDialog() async {
+    if (_hasBoundInviter) {
+      await _showReferralBenefitsDialog();
+      return;
+    }
+
+    _bindInviterCodeController.clear();
+    var localError = '';
+    var submitting = false;
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text(_t('绑定邀请人', 'Bind an inviter')),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(_t(
+                '填写邀请人的邀请码。绑定成功后不能更换，请确认邀请码正确。',
+                'Enter your inviter’s code. This link cannot be changed after binding, so please check it carefully.',
+              )),
+              const SizedBox(height: 14),
+              TextField(
+                controller: _bindInviterCodeController,
+                autofocus: true,
+                textCapitalization: TextCapitalization.characters,
+                maxLength: 32,
+                decoration: InputDecoration(
+                  labelText: _t('邀请人邀请码', 'Inviter code'),
+                  hintText: _t('请输入邀请码', 'Enter invitation code'),
+                  border: const OutlineInputBorder(),
+                  counterText: '',
+                ),
+              ),
+              if (localError.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(
+                  localError,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: submitting ? null : () => Navigator.of(dialogContext).pop(),
+              child: Text(_t('取消', 'Cancel')),
+            ),
+            FilledButton(
+              onPressed: submitting
+                  ? null
+                  : () async {
+                      final code = _bindInviterCodeController.text.trim().toUpperCase();
+                      final ownCode = (_user['invite_code'] ?? _user['account_id'] ?? '')
+                          .toString()
+                          .trim()
+                          .toUpperCase();
+
+                      // 空值和自己的邀请码在本地拦截，不请求后端。
+                      if (code.isEmpty) {
+                        setDialogState(() => localError = _t('请先填写邀请码', 'Please enter an invitation code.'));
+                        return;
+                      }
+                      if (code == ownCode) {
+                        setDialogState(() => localError = _t('不能绑定自己的邀请码', 'You cannot bind your own invitation code.'));
+                        return;
+                      }
+
+                      setDialogState(() {
+                        submitting = true;
+                        localError = '';
+                      });
+                      try {
+                        final result = await _request(
+                          '/api/invitation/bind',
+                          method: 'POST',
+                          body: {'invite_code': code},
+                        );
+                        if (!mounted) return;
+                        final boundUser = _mapOf(result['user']);
+                        setState(() {
+                          _user['invited_by_user_id'] =
+                              boundUser['invited_by_user_id'] ?? 'bound';
+                        });
+                        if (dialogContext.mounted) {
+                          Navigator.of(dialogContext).pop();
+                        }
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text(_t('邀请人绑定成功', 'Inviter bound successfully.'))),
+                        );
+                      } catch (error) {
+                        if (!dialogContext.mounted) return;
+                        setDialogState(() {
+                          submitting = false;
+                          localError = error.toString().replaceFirst('Exception: ', '');
+                        });
+                      }
+                    },
+              child: submitting
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Text(_t('确认绑定', 'Confirm')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // 已绑定后不再提供修改入口，点击状态按钮时展示其他获取 VIP 福利的方式。
+  Future<void> _showReferralBenefitsDialog() {
+    return showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Row(
+          children: [
+            Icon(Icons.check_circle_rounded, color: Theme.of(context).colorScheme.primary),
+            const SizedBox(width: 8),
+            Expanded(child: Text(_t('已绑定邀请人', 'Inviter bound'))),
+          ],
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(_t(
+                '你的邀请关系已经绑定，无法再次更换。',
+                'Your invitation link is already bound and cannot be changed.',
+              )),
+              const SizedBox(height: 14),
+              Text(_t('还可以这样获得更多免费 VIP：', 'Here are more ways to earn free VIP:'),
+                  style: const TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 10),
+              _referralBenefitItem(
+                Icons.people_alt_outlined,
+                _t('邀请好友', 'Invite friends'),
+                _t(
+                  '分享你的专属邀请码，好友使用邀请码注册成功后，你可以按邀请奖励规则获得免费 VIP。',
+                  'Share your personal code. When a friend registers with it, you can earn free VIP under the referral reward rules.',
+                ),
+              ),
+              const SizedBox(height: 12),
+              _referralBenefitItem(
+                Icons.public_rounded,
+                _t('社区推广', 'Community promotion'),
+                _t(
+                  '在社交平台、网站论坛发布 HiYaVPN 介绍，或参与相关帖子讨论和回复。',
+                  'Post about HiYaVPN on social platforms or website forums, or contribute to relevant discussions.',
+                ),
+              ),
+              const SizedBox(height: 12),
+              _referralBenefitItem(
+                Icons.confirmation_number_outlined,
+                _t('提交链接申请奖励', 'Submit a link for review'),
+                _t(
+                  '发布后复制帖子 URL，进入「工单与客服」提交链接。客服审核通过后，可获得更多 VIP 福利。',
+                  'Copy the post URL and submit it through “Support & Tickets”. After support reviews it, you may receive additional VIP benefits.',
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                _t('额外奖励以客服审核结果为准。', 'Additional rewards are subject to support review.'),
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(_t('知道了', 'Got it')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _referralBenefitItem(IconData icon, String title, String description) {
+    final colors = Theme.of(context).colorScheme;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 20, color: colors.primary),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 3),
+              Text(description, style: Theme.of(context).textTheme.bodySmall),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   Future<void> _copy(String value) async {
     if (value.isEmpty) return;
     await Clipboard.setData(ClipboardData(text: value));
@@ -3342,6 +3555,18 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
                           _t('我的邀请码', 'My invitation code'),
                           style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
+                      ),
+                      TextButton.icon(
+                        onPressed: _showInvitationActionDialog,
+                        icon: Icon(
+                          _hasBoundInviter
+                              ? Icons.check_circle_rounded
+                              : Icons.person_add_alt_1_rounded,
+                          size: 17,
+                        ),
+                        label: Text(_hasBoundInviter
+                            ? _t('已绑定', 'Bound')
+                            : _t('绑定邀请人', 'Bind inviter')),
                       ),
                     ],
                   ),

@@ -2089,7 +2089,15 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
   @override
   void initState() {
     super.initState();
+    _generatePurchaseAccountId();
     _initialize();
+  }
+
+  // 本地生成 8 位数字账号 ID，不额外请求后端。
+  void _generatePurchaseAccountId() {
+    final random = math.Random.secure();
+    _accountIdController.text =
+        (10000000 + random.nextInt(90000000)).toString();
   }
 
   @override
@@ -2201,6 +2209,10 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
       }
     } catch (_) {
       await _clearSession();
+    }
+    // 购买并注册模式需要在注册页面展示套餐；套餐目录有本地缓存。
+    if (MemberPage.purchaseRegistrationMode && !_loggedIn) {
+      await _loadCatalog();
     }
     if (!mounted) return;
     setState(() => _loading = false);
@@ -2392,6 +2404,38 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
         .toList();
   }
 
+  String _paymentFieldLabel(String key) {
+    if (!_isChinese) return key.replaceAll('_', ' ');
+    const labels = <String, String>{
+      'pay_address': '收款地址', 'address': '收款地址',
+      'pay_amount': '应付金额', 'amount': '金额',
+      'pay_currency': '支付币种', 'currency': '币种',
+      'network': '区块链网络', 'payment_id': '支付编号',
+      'payment_status': '支付状态', 'order_no': '订单号',
+      'expires_at': '订单有效期', 'price_currency': '套餐计价币种',
+      'actually_paid': '已支付金额', 'purchase_id': '支付编号',
+      'payin_extra_id': '附加付款信息', 'memo': '备注', 'tag': '标签',
+    };
+    return labels[key] ?? key.replaceAll('_', ' ');
+  }
+
+  String _paymentActionText(String type) {
+    if (!_isChinese) return type;
+    switch (type.toLowerCase()) {
+      case 'crypto':
+      case 'crypto_payment': return '加密货币转账';
+      case 'url':
+      case 'redirect':
+      case 'payment_url': return '在线付款';
+      case 'qr':
+      case 'qrcode':
+      case 'qr_code': return '扫码付款';
+      case 'address':
+      case 'wallet': return '转账付款';
+      default: return type.isEmpty ? '付款' : type;
+    }
+  }
+
   Future<void> _createPayment({required bool registration}) async {
     if (_busy) return;
     if (_packageId == null || _methodCode == null || _currencyCode == null) {
@@ -2399,10 +2443,8 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
       return;
     }
     if (registration) {
-      final accountId = _accountIdController.text.trim();
-      if (!RegExp(r'^\d{8}$').hasMatch(accountId)) {
-        setState(() => _error = _t('账号 ID 必须为 8 位数字。', 'Account ID must contain exactly 8 digits.'));
-        return;
+      if (!RegExp(r'^\d{8}$').hasMatch(_accountIdController.text.trim())) {
+        _generatePurchaseAccountId();
       }
       if (_purchasePasswordController.text.length < 8) {
         setState(() => _error = _t('密码至少需要 8 位。', 'Password must contain at least 8 characters.'));
@@ -2443,7 +2485,20 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
       });
     } catch (error) {
       if (!mounted) return;
-      setState(() => _error = error.toString().replaceFirst('Exception: ', ''));
+      final message = error.toString().replaceFirst('Exception: ', '');
+      if (registration &&
+          (message.contains('账号 ID 已被注册') ||
+              message.contains('账号 ID 正在被') ||
+              message.contains('ACCOUNT_ID_TAKEN') ||
+              message.contains('ACCOUNT_ID_RESERVED'))) {
+        _generatePurchaseAccountId();
+        setState(() => _error = _t(
+          '刚生成的会员 ID 已被占用，已自动更换一个新 ID，请重新提交订单。',
+          'The generated member ID is already in use. A new ID has been generated; please submit again.',
+        ));
+      } else {
+        setState(() => _error = message);
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -2711,15 +2766,38 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
             ] else if (MemberPage.purchaseRegistrationMode) ...[
               Text(
                 _t(
-                  '购买并注册：付款完成后开通账号和 VIP。',
-                  'Purchase and register: the account and VIP are activated after payment.',
+                  '先选择 VIP 套餐，付款成功后自动开通账号和会员。',
+                  'Choose a VIP plan first. Your account and membership are activated after payment.',
                 ),
               ),
               const SizedBox(height: 12),
-              _field(
-                _accountIdController,
-                _t('8 位数字账号 ID', '8-digit account ID'),
-                keyboardType: TextInputType.number,
+              _buildPackageGrid(),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _accountIdController,
+                      readOnly: true,
+                      decoration: InputDecoration(
+                        labelText: _t('自动生成的会员 ID', 'Generated member ID'),
+                        helperText: _t('付款成功后将使用此 ID 登录', 'Use this ID to log in after payment.'),
+                        border: const OutlineInputBorder(),
+                        suffixIcon: IconButton(
+                          tooltip: _t('重新生成 ID', 'Generate another ID'),
+                          onPressed: _busy ? null : () => setState(_generatePurchaseAccountId),
+                          icon: const Icon(Icons.refresh_rounded),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  IconButton(
+                    tooltip: _t('复制 ID', 'Copy ID'),
+                    onPressed: () => _copy(_accountIdController.text),
+                    icon: const Icon(Icons.copy_rounded),
+                  ),
+                ],
               ),
               _field(
                 _purchasePasswordController,
@@ -2879,6 +2957,87 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
     );
   }
 
+  Widget _buildPackageGrid() {
+    if (_catalogLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_packages.isEmpty) {
+      return Text(_t('暂时没有可选套餐，请刷新列表。', 'No packages available. Refresh the list.'));
+    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = (constraints.maxWidth - 12) / 2;
+        return Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: _packages.map((item) {
+            final id = item['id'].toString();
+            final selected = id == _packageId;
+            final days = item['vip_days'];
+            final duration = days.toString() == '0'
+                ? _t('永久有效', 'Lifetime')
+                : '${days.toString()}${_t(' 天', ' days')}';
+            return SizedBox(
+              width: width,
+              child: Material(
+                color: selected
+                    ? Theme.of(context).colorScheme.primaryContainer
+                    : Theme.of(context).colorScheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(14),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: _busy ? null : () => setState(() => _packageId = id),
+                  child: Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: selected
+                            ? Theme.of(context).colorScheme.primary
+                            : Theme.of(context).dividerColor,
+                        width: selected ? 2 : 1,
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                item['name'].toString(),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                            if (selected)
+                              Icon(Icons.check_circle_rounded,
+                                  size: 18, color: Theme.of(context).colorScheme.primary),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          '\$${item['price']}',
+                          style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                                fontWeight: FontWeight.bold,
+                                color: Theme.of(context).colorScheme.primary,
+                              ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(duration, style: Theme.of(context).textTheme.bodySmall),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }).toList(),
+        );
+      },
+    );
+  }
+
   Widget _buildPurchaseForm({required bool registration}) {
     if (_catalogLoading) {
       return const Padding(
@@ -2903,33 +3062,35 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        DropdownButtonFormField<String>(
-          value: _packageId,
-          isExpanded: true,
-          decoration: InputDecoration(
-            labelText: _t('选择 VIP 套餐', 'Choose VIP package'),
-            border: const OutlineInputBorder(),
+        if (!registration) ...[
+          DropdownButtonFormField<String>(
+            value: _packageId,
+            isExpanded: true,
+            decoration: InputDecoration(
+              labelText: _t('选择 VIP 套餐', 'Choose VIP package'),
+              border: const OutlineInputBorder(),
+            ),
+            items: _packages.map((item) {
+              final days = item['vip_days'];
+              final duration = days.toString() == '0'
+                  ? _t('永久 VIP', 'Lifetime VIP')
+                  : days.toString() + _t(' 天', ' days');
+              return DropdownMenuItem(
+                value: item['id'].toString(),
+                child: Text(
+                  item['name'].toString() +
+                      ' · ' +
+                      duration +
+                      ' · \$' +
+                      item['price'].toString(),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              );
+            }).toList(),
+            onChanged: (value) => setState(() => _packageId = value),
           ),
-          items: _packages.map((item) {
-            final days = item['vip_days'];
-            final duration = days.toString() == '0'
-                ? _t('永久 VIP', 'Lifetime VIP')
-                : days.toString() + _t(' 天', ' days');
-            return DropdownMenuItem(
-              value: item['id'].toString(),
-              child: Text(
-                item['name'].toString() +
-                    ' · ' +
-                    duration +
-                    ' · \$' +
-                    item['price'].toString(),
-                overflow: TextOverflow.ellipsis,
-              ),
-            );
-          }).toList(),
-          onChanged: (value) => setState(() => _packageId = value),
-        ),
-        const SizedBox(height: 12),
+          const SizedBox(height: 12),
+        ],
         DropdownButtonFormField<String>(
           value: _methodCode,
           isExpanded: true,
@@ -3085,6 +3246,9 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
     final action = _mapOf(payment['action']);
     final orderNo = (order['order_no'] ?? '').toString();
     final actionType = (action['type'] ?? '').toString();
+    final registrationAccountId = _orderType == 'registration'
+        ? (order['account_id'] ?? '').toString()
+        : '';
 
     final values = <MapEntry<String, String>>[];
     for (final entry in action.entries) {
@@ -3107,11 +3271,17 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
             if (order['status'] != null)
               Text(_t('订单状态：', 'Status: ') + _orderStatusText(order['status'].toString())),
             if (actionType.isNotEmpty)
-              Text(_t('付款类型：', 'Action: ') + actionType),
+              Text(_t('付款方式：', 'Payment type: ') + _paymentActionText(actionType)),
+            if (order['package_name'] != null)
+              Text(_t('购买套餐：', 'Package: ') + order['package_name'].toString()),
+            if (order['amount'] != null)
+              Text(_t('订单金额：', 'Order amount: ') + '\$' + order['amount'].toString()),
+            if (registrationAccountId.isNotEmpty)
+              SelectableText(_t('会员 ID：', 'Member ID: ') + registrationAccountId),
             const Divider(),
             ...values.map((entry) => ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text(entry.key),
+                  title: Text(_paymentFieldLabel(entry.key)),
                   subtitle: SelectableText(entry.value),
                   trailing: IconButton(
                     icon: const Icon(Icons.copy_rounded),

@@ -3083,21 +3083,32 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
     );
   }
 
-  // 将后端返回的到期时间统一显示为清晰的本地日期时间。
-  String _formatVipExpiry(String value) {
+  // 解析后端提供的 VIP 到期时间；剩余天数由客户端根据该时间实时计算。
+  DateTime? _parseVipExpiry(String value) {
     final raw = value.trim();
-    if (raw.isEmpty) return '';
-    DateTime? date = DateTime.tryParse(raw);
-    if (date == null) {
-      final timestamp = int.tryParse(raw);
-      if (timestamp != null) {
-        date = DateTime.fromMillisecondsSinceEpoch(
-          timestamp.abs() < 1000000000000 ? timestamp * 1000 : timestamp,
-          isUtc: true,
-        );
-      }
-    }
-    if (date == null) return raw;
+    if (raw.isEmpty) return null;
+    final parsed = DateTime.tryParse(raw);
+    if (parsed != null) return parsed;
+    final timestamp = int.tryParse(raw);
+    if (timestamp == null) return null;
+    return DateTime.fromMillisecondsSinceEpoch(
+      timestamp.abs() < 1000000000000 ? timestamp * 1000 : timestamp,
+      isUtc: true,
+    );
+  }
+
+  int? _calculateVipRemainingDays(String expiry) {
+    final expiresAt = _parseVipExpiry(expiry);
+    if (expiresAt == null) return null;
+    final remaining = expiresAt.difference(DateTime.now());
+    if (remaining.inSeconds <= 0) return 0;
+    // 使用向上取整：不足完整一天时仍显示剩余 1 天。
+    return (remaining.inSeconds / Duration.secondsPerDay).ceil();
+  }
+
+  String _formatVipExpiry(String value) {
+    final date = _parseVipExpiry(value);
+    if (date == null) return value.trim();
     final local = date.toLocal();
     String two(int number) => number.toString().padLeft(2, '0');
     return '${local.year}-${two(local.month)}-${two(local.day)} ${two(local.hour)}:${two(local.minute)}';
@@ -3108,7 +3119,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
     final email = (_user['email'] ?? '').toString();
     final permanent = _vip['is_permanent'] == true;
     final active = _vip['vip_active'] == true;
-    final days = _vip['vip_remaining_days'];
+    final days = permanent ? null : _calculateVipRemainingDays(expires);
     final expires = (_vip['vip_expires_at'] ?? '').toString();
     final colors = Theme.of(context).colorScheme;
 

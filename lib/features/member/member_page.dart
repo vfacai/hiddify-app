@@ -2072,6 +2072,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
   String? _methodCode;
   String? _currencyCode;
 
+  final GlobalKey _paymentCardKey = GlobalKey();
   final _identifierController = TextEditingController();
   final _loginPasswordController = TextEditingController();
   final _registerEmailController = TextEditingController();
@@ -2155,9 +2156,17 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
 
     final client = HttpClient();
     try {
+      final uri = Uri.parse(base + path);
+      // 中文请求统一携带 lang=zh，保留接口原有查询参数。
+      final requestUri = _isChinese
+          ? uri.replace(queryParameters: {
+              ...uri.queryParameters,
+              'lang': 'zh',
+            })
+          : uri;
       final request = await client.openUrl(
         method,
-        Uri.parse(base + path),
+        requestUri,
       ).timeout(const Duration(seconds: 20));
       request.headers.set(HttpHeaders.acceptHeader, 'application/json');
       request.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
@@ -2266,10 +2275,17 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
     if (_busy) return;
     final identifier = _identifierController.text.trim();
     final password = _loginPasswordController.text;
-    if (identifier.isEmpty || password.trim().isEmpty) {
+    if (identifier.length < 3) {
       _showLocalValidation(_t(
-        '请输入邮箱/会员 ID 和密码。',
-        'Enter your email/member ID and password.',
+        '用户名、邮箱或会员 ID 至少需要 3 位。',
+        'Username, email or Member ID must be at least 3 characters.',
+      ));
+      return;
+    }
+    if (password.trim().isEmpty || password.length < 6) {
+      _showLocalValidation(_t(
+        '密码至少需要 6 位。',
+        'Password must be at least 6 characters.',
       ));
       return;
     }
@@ -2566,6 +2582,18 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
         _paymentResult = data;
         _purchasePasswordController.clear();
         _notice = (data['message'] ?? _t('订单创建成功', 'Order created.')).toString();
+      });
+      // 订单付款信息渲染后，自动滚动到付款详情卡片。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final target = _paymentCardKey.currentContext;
+        if (target == null) return;
+        Scrollable.ensureVisible(
+          target,
+          duration: const Duration(milliseconds: 450),
+          curve: Curves.easeInOut,
+          alignment: 0.08,
+        );
       });
     } catch (error) {
       if (!mounted) return;
@@ -3549,6 +3577,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
     }
 
     return Card(
+      key: _paymentCardKey,
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(

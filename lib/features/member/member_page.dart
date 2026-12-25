@@ -4,6 +4,10 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
+
 import 'package:hiddify/core/http_client/http_client_provider.dart';
 import 'package:hiddify/core/notification/in_app_notification_controller.dart';
 import 'package:hiddify/core/router/bottom_sheets/bottom_sheets_notifier.dart';
@@ -38,7 +42,11 @@ import 'package:hiddify/features/profile/model/profile_entity.dart';
 class MemberPage {
   // VIP 状态开关：false 表示未开通 VIP，true 表示已开通 VIP。
   // 后续接入真实会员系统时，只需要将这里替换为实际 VIP 状态。
-  static const bool isVip = true; //
+  static bool isVip = false;
+
+  // 注册模式：false = A 普通邮箱注册；true = B 购买并注册。
+  // 切换此变量即可改变 App 注册流程，不需要修改后端接口。
+  static const bool purchaseRegistrationMode = false;
 
   // 启动时调用：远程配置成功才显示原版 Hiddify 页面。
   static Widget startupGate({required Widget child}) {
@@ -991,11 +999,7 @@ class MemberCenterPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final isChinese = ref.watch(localePreferencesProvider).name.startsWith('zh');
-    return Scaffold(
-      appBar: AppBar(title: Text(isChinese ? '个人中心' : 'Member Center')),
-      body: Center(child: Text(isChinese ? '个人中心' : 'Member Center')),
-    );
+    return const MemberCenterContent();
   }
 }
 
@@ -2016,3 +2020,1182 @@ class _ManualFreeProfilesSheetState
 
 
 
+
+
+// ============================================================
+// 会员中心完整功能
+// 登录、注册、VIP、动态支付方式、订单、卡密、账号资料。
+// 所有会员 API 请求统一从 MemberPage.user_api 读取地址。
+// ============================================================
+
+class MemberCenterContent extends ConsumerStatefulWidget {
+  const MemberCenterContent({super.key});
+
+  @override
+  ConsumerState<MemberCenterContent> createState() => _MemberCenterContentState();
+}
+
+class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
+  static const String _cookieKey = 'member_session_cookie';
+  static const String _catalogCacheKey = 'member_catalog_cache';
+  static const Duration _catalogCacheDuration = Duration(hours: 1);
+
+  bool _loading = true;
+  bool _busy = false;
+  bool _loggedIn = false;
+  bool _showRegister = false;
+  bool _purchaseExpanded = false;
+  bool _ordersExpanded = false;
+  bool _ordersLoading = false;
+  bool _catalogLoading = false;
+  bool _showPasswordTools = false;
+  bool _showEmailTools = false;
+
+  String _cookie = '';
+  String _error = '';
+  String _notice = '';
+  String _orderType = 'member';
+
+  Map<String, dynamic> _user = {};
+  Map<String, dynamic> _vip = {};
+  Map<String, dynamic>? _paymentResult;
+
+  List<Map<String, dynamic>> _packages = [];
+  List<Map<String, dynamic>> _methods = [];
+  List<Map<String, dynamic>> _orders = [];
+
+  String? _packageId;
+  String? _methodCode;
+  String? _currencyCode;
+
+  final _identifierController = TextEditingController();
+  final _loginPasswordController = TextEditingController();
+  final _registerEmailController = TextEditingController();
+  final _registerPasswordController = TextEditingController();
+  final _accountIdController = TextEditingController();
+  final _purchaseEmailController = TextEditingController();
+  final _purchasePasswordController = TextEditingController();
+  final _inviteCodeController = TextEditingController();
+  final _redeemController = TextEditingController();
+  final _newEmailController = TextEditingController();
+  final _currentPasswordController = TextEditingController();
+  final _newPasswordController = TextEditingController();
+
+  bool get _isChinese =>
+      ref.read(localePreferencesProvider).name.startsWith('zh');
+
+  String _t(String zh, String en) => _isChinese ? zh : en;
+
+  @override
+  void initState() {
+    super.initState();
+    _initialize();
+  }
+
+  @override
+  void dispose() {
+    _identifierController.dispose();
+    _loginPasswordController.dispose();
+    _registerEmailController.dispose();
+    _registerPasswordController.dispose();
+    _accountIdController.dispose();
+    _purchaseEmailController.dispose();
+    _purchasePasswordController.dispose();
+    _inviteCodeController.dispose();
+    _redeemController.dispose();
+    _newEmailController.dispose();
+    _currentPasswordController.dispose();
+    _newPasswordController.dispose();
+    super.dispose();
+  }
+
+  Map<String, dynamic> _mapOf(dynamic value) {
+    if (value is Map<String, dynamic>) return value;
+    if (value is Map) return Map<String, dynamic>.from(value);
+    return <String, dynamic>{};
+  }
+
+  String _errorText(dynamic data) {
+    final map = _mapOf(data);
+    final message = (map['message'] ?? '').toString().trim();
+    final detail = (map['detail'] ?? '').toString().trim();
+    if (message.isEmpty && detail.isEmpty) {
+      return _t('请求失败，请稍后重试', 'Request failed. Please try again.');
+    }
+    if (detail.isEmpty || detail == message) return message.isEmpty ? detail : message;
+    if (message.isEmpty) return detail;
+    return message + '\n' + detail;
+  }
+
+  Future<Map<String, dynamic>> _request(
+    String path, {
+    String method = 'GET',
+    Map<String, dynamic>? body,
+    bool saveSessionCookie = false,
+  }) async {
+    final base = MemberPage.user_api.trim().replaceFirst(RegExp(r'/+$'), '');
+    if (base.isEmpty) {
+      throw Exception(_t(
+        '尚未配置 user_api，请先在远程 config.txt 中设置 API 地址。',
+        'user_api is not configured in remote config.txt.',
+      ));
+    }
+
+    final client = HttpClient();
+    try {
+      final request = await client.openUrl(
+        method,
+        Uri.parse(base + path),
+      ).timeout(const Duration(seconds: 20));
+      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      request.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
+      if (_cookie.isNotEmpty) {
+        request.headers.set(HttpHeaders.cookieHeader, _cookie);
+      }
+      if (body != null) {
+        request.add(utf8.encode(jsonEncode(body)));
+      }
+
+      final response = await request.close().timeout(const Duration(seconds: 30));
+      final responseText = await utf8.decoder.bind(response).join();
+      Map<String, dynamic> data;
+      try {
+        data = _mapOf(jsonDecode(responseText));
+      } catch (_) {
+        throw Exception(_t(
+          '服务器返回了无法识别的数据。',
+          'The server returned an invalid response.',
+        ));
+      }
+
+      if (saveSessionCookie) {
+        final setCookies = response.headers['set-cookie'] ?? const <String>[];
+        for (final item in setCookies) {
+          final match = RegExp(r'member_session=([^;]+)').firstMatch(item);
+          if (match != null) {
+            _cookie = 'member_session=' + match.group(1)!;
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setString(_cookieKey, _cookie);
+            break;
+          }
+        }
+      }
+
+      if (response.statusCode < 200 ||
+          response.statusCode >= 300 ||
+          data['success'] == false) {
+        throw Exception(_errorText(data));
+      }
+      return data;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<void> _initialize() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      _cookie = prefs.getString(_cookieKey) ?? '';
+      if (_cookie.isNotEmpty) {
+        await _loadProfile();
+      }
+    } catch (_) {
+      await _clearSession();
+    }
+    if (!mounted) return;
+    setState(() => _loading = false);
+  }
+
+  Future<void> _clearSession() async {
+    _cookie = '';
+    _loggedIn = false;
+    _user = {};
+    _vip = {};
+    MemberPage.isVip = false;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_cookieKey);
+  }
+
+  Future<void> _loadProfile() async {
+    final results = await Future.wait([
+      _request('/api/me'),
+      _request('/api/vip/me'),
+    ]);
+    _user = _mapOf(results[0]['user']);
+    _vip = _mapOf(results[1]['vip']);
+    _loggedIn = true;
+    MemberPage.isVip = _vip['vip_active'] == true;
+  }
+
+  Future<void> _login() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = '';
+      _notice = '';
+    });
+    try {
+      await _request(
+        '/api/login',
+        method: 'POST',
+        body: {
+          'identifier': _identifierController.text.trim(),
+          'password': _loginPasswordController.text,
+        },
+        saveSessionCookie: true,
+      );
+      await _loadProfile();
+      if (!mounted) return;
+      setState(() {
+        _notice = _t('登录成功', 'Login successful.');
+        _loginPasswordController.clear();
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = error.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _register() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = '';
+      _notice = '';
+    });
+    try {
+      final email = _registerEmailController.text.trim();
+      await _request(
+        '/api/register',
+        method: 'POST',
+        body: {
+          'email': email,
+          'password': _registerPasswordController.text,
+          'registration_mode': 'email',
+          if (_inviteCodeController.text.trim().isNotEmpty)
+            'invite_code': _inviteCodeController.text.trim(),
+        },
+      );
+      if (!mounted) return;
+      setState(() {
+        _showRegister = false;
+        _identifierController.text = email;
+        _registerPasswordController.clear();
+        _notice = _t(
+          '注册成功，请使用邮箱和密码登录。',
+          'Registration successful. Please log in with your email and password.',
+        );
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = error.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _logout() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = '';
+    });
+    try {
+      await _request('/api/logout', method: 'POST');
+    } catch (_) {
+      // 即使服务端退出请求失败，也清理本地会话，避免继续使用失效 Cookie。
+    }
+    await _clearSession();
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _orders.clear();
+      _paymentResult = null;
+      _notice = _t('已退出登录', 'Signed out.');
+    });
+  }
+
+  Future<void> _loadCatalog({bool force = false}) async {
+    if (_catalogLoading) return;
+    setState(() {
+      _catalogLoading = true;
+      _error = '';
+    });
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final cached = prefs.getString(_catalogCacheKey);
+      if (!force && cached != null) {
+        try {
+          final saved = _mapOf(jsonDecode(cached));
+          final savedAt = DateTime.tryParse((saved['saved_at'] ?? '').toString());
+          if (savedAt != null &&
+              DateTime.now().difference(savedAt) < _catalogCacheDuration) {
+            _applyCatalog(saved);
+            if (mounted) setState(() => _catalogLoading = false);
+            return;
+          }
+        } catch (_) {}
+      }
+
+      final results = await Future.wait([
+        _request('/api/purchase/packages'),
+        _request('/api/payment/methods'),
+      ]);
+      final packageData = results[0];
+      final methodData = results[1];
+      final catalog = <String, dynamic>{
+        'packages': packageData['packages'] ?? [],
+        'methods': methodData['methods'] ?? [],
+        'saved_at': DateTime.now().toIso8601String(),
+      };
+      _applyCatalog(catalog);
+      await prefs.setString(_catalogCacheKey, jsonEncode(catalog));
+    } catch (error) {
+      if (mounted) {
+        setState(() => _error = error.toString().replaceFirst('Exception: ', ''));
+      }
+    } finally {
+      if (mounted) setState(() => _catalogLoading = false);
+    }
+  }
+
+  void _applyCatalog(Map<String, dynamic> data) {
+    _packages = (data['packages'] as List? ?? [])
+        .map((item) => _mapOf(item))
+        .toList();
+    _methods = (data['methods'] as List? ?? [])
+        .map((item) => _mapOf(item))
+        .toList();
+    if (_packages.isNotEmpty &&
+        !_packages.any((item) => item['id'].toString() == _packageId)) {
+      _packageId = _packages.first['id'].toString();
+    }
+    if (_methods.isNotEmpty &&
+        !_methods.any((item) => item['code'].toString() == _methodCode)) {
+      _methodCode = _methods.first['code'].toString();
+    }
+    final currencies = _selectedCurrencies;
+    if (!currencies.any((item) => item['code'].toString() == _currencyCode)) {
+      _currencyCode = currencies.isEmpty ? null : currencies.first['code'].toString();
+    }
+  }
+
+  List<Map<String, dynamic>> get _selectedCurrencies {
+    final method = _methods.where((item) =>
+        item['code'].toString() == _methodCode).firstOrNull;
+    if (method == null) return [];
+    return (method['currencies'] as List? ?? [])
+        .map((item) => _mapOf(item))
+        .toList();
+  }
+
+  Future<void> _createPayment({required bool registration}) async {
+    if (_busy) return;
+    if (_packageId == null || _methodCode == null || _currencyCode == null) {
+      setState(() => _error = _t('请先选择套餐、支付方式和币种。', 'Select a package, payment method and currency.'));
+      return;
+    }
+    if (registration) {
+      final accountId = _accountIdController.text.trim();
+      if (!RegExp(r'^\d{8}$').hasMatch(accountId)) {
+        setState(() => _error = _t('账号 ID 必须为 8 位数字。', 'Account ID must contain exactly 8 digits.'));
+        return;
+      }
+      if (_purchasePasswordController.text.length < 8) {
+        setState(() => _error = _t('密码至少需要 8 位。', 'Password must contain at least 8 characters.'));
+        return;
+      }
+    }
+
+    setState(() {
+      _busy = true;
+      _error = '';
+      _notice = '';
+      _paymentResult = null;
+    });
+    try {
+      final body = <String, dynamic>{
+        'order_type': registration ? 'registration' : 'member',
+        'method_code': _methodCode,
+        'currency_code': _currencyCode,
+        'package_id': _packageId,
+      };
+      if (registration) {
+        body['account_id'] = _accountIdController.text.trim();
+        body['password'] = _purchasePasswordController.text;
+        if (_purchaseEmailController.text.trim().isNotEmpty) {
+          body['email'] = _purchaseEmailController.text.trim();
+        }
+        if (_inviteCodeController.text.trim().isNotEmpty) {
+          body['inviter_code'] = _inviteCodeController.text.trim();
+        }
+      }
+      final data = await _request('/api/payment/create', method: 'POST', body: body);
+      if (!mounted) return;
+      setState(() {
+        _orderType = registration ? 'registration' : 'member';
+        _paymentResult = data;
+        _purchasePasswordController.clear();
+        _notice = (data['message'] ?? _t('订单创建成功', 'Order created.')).toString();
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = error.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _refreshPaymentStatus() async {
+    final order = _mapOf(_paymentResult?['order']);
+    final orderNo = (order['order_no'] ?? '').toString();
+    if (orderNo.isEmpty || _busy) return;
+    setState(() {
+      _busy = true;
+      _error = '';
+    });
+    try {
+      final path = _orderType == 'member'
+          ? '/api/member/purchase/status?order_no='
+          : '/api/purchase/status?order_no=';
+      final data = await _request(path + Uri.encodeQueryComponent(orderNo));
+      if (!mounted) return;
+      final updatedOrder = _mapOf(data['order']);
+      setState(() {
+        _paymentResult = {
+          ...?_paymentResult,
+          'order': updatedOrder,
+          if (data['payment'] != null) 'payment': data['payment'],
+        };
+        _notice = _orderStatusText((updatedOrder['status'] ?? '').toString());
+      });
+      if (updatedOrder['status'] == 'paid' && _loggedIn) {
+        await _loadProfile();
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  String _orderStatusText(String status) {
+    switch (status) {
+      case 'paid':
+        return _t('订单已支付', 'Order paid.');
+      case 'pending':
+        return _t('等待支付中', 'Waiting for payment.');
+      case 'expired':
+        return _t('订单已过期', 'Order expired.');
+      case 'cancelled':
+        return _t('订单已取消', 'Order cancelled.');
+      case 'failed':
+        return _t('订单创建失败', 'Order failed.');
+      default:
+        return status.isEmpty ? _t('状态未知', 'Unknown status') : status;
+    }
+  }
+
+  Future<void> _loadOrders() async {
+    if (_ordersLoading) return;
+    setState(() {
+      _ordersLoading = true;
+      _error = '';
+    });
+    try {
+      final data = await _request('/api/member/purchase/orders');
+      if (!mounted) return;
+      setState(() {
+        _orders = (data['orders'] as List? ?? [])
+            .map((item) => _mapOf(item))
+            .toList();
+      });
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _ordersLoading = false);
+    }
+  }
+
+  Future<void> _redeem() async {
+    if (_busy) return;
+    final code = _redeemController.text.trim().toUpperCase();
+    if (code.length <= 10 || '-'.allMatches(code).length != 3) {
+      setState(() => _error = _t('卡密格式不正确，请检查卡密内容。', 'Invalid card format.'));
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = '';
+      _notice = '';
+    });
+    try {
+      final data = await _request('/api/redeem', method: 'POST', body: {'code': code});
+      await _loadProfile();
+      if (!mounted) return;
+      setState(() {
+        _redeemController.clear();
+        _notice = _errorText(data);
+      });
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _updateEmail() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = '';
+    });
+    try {
+      await _request('/api/update-email', method: 'POST', body: {
+        'email': _newEmailController.text.trim(),
+      });
+      await _loadProfile();
+      if (!mounted) return;
+      setState(() {
+        _showEmailTools = false;
+        _notice = _t('邮箱修改成功', 'Email updated.');
+      });
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _changePassword() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = '';
+    });
+    try {
+      await _request('/api/change-password', method: 'POST', body: {
+        'current_password': _currentPasswordController.text,
+        'new_password': _newPasswordController.text,
+      });
+      if (!mounted) return;
+      setState(() {
+        _showPasswordTools = false;
+        _currentPasswordController.clear();
+        _newPasswordController.clear();
+        _notice = _t('密码修改成功', 'Password updated.');
+      });
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _copy(String value) async {
+    if (value.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: value));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(_t('已复制', 'Copied'))),
+    );
+  }
+
+  Future<void> _openUrl(String value) async {
+    final uri = Uri.tryParse(value);
+    if (uri == null || !uri.hasScheme) return;
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
+  Widget _field(
+    TextEditingController controller,
+    String label, {
+    bool password = false,
+    TextInputType? keyboardType,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: TextField(
+        controller: controller,
+        obscureText: password,
+        keyboardType: keyboardType,
+        decoration: InputDecoration(
+          labelText: label,
+          border: const OutlineInputBorder(),
+          isDense: true,
+        ),
+      ),
+    );
+  }
+
+  Widget _actionButton(String text, VoidCallback onPressed) {
+    return SizedBox(
+      width: double.infinity,
+      child: FilledButton(
+        onPressed: _busy ? null : onPressed,
+        child: _busy
+            ? const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : Text(text),
+      ),
+    );
+  }
+
+  Widget _messageArea() {
+    if (_error.isEmpty && _notice.isEmpty) return const SizedBox.shrink();
+    return Column(
+      children: [
+        if (_error.isNotEmpty)
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.errorContainer,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Text(
+              _error,
+              style: TextStyle(color: Theme.of(context).colorScheme.onErrorContainer),
+            ),
+          ),
+        if (_notice.isNotEmpty)
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.secondaryContainer,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Text(_notice),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildAuthCard() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              _showRegister
+                  ? _t('创建账号', 'Create account')
+                  : _t('会员登录', 'Member login'),
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 16),
+            if (!_showRegister) ...[
+              _field(
+                _identifierController,
+                _t('邮箱 / 会员 ID', 'Email / Member ID'),
+              ),
+              _field(
+                _loginPasswordController,
+                _t('密码', 'Password'),
+                password: true,
+              ),
+              _actionButton(_t('登录', 'Log in'), _login),
+            ] else if (MemberPage.purchaseRegistrationMode) ...[
+              Text(
+                _t(
+                  '购买并注册：付款完成后开通账号和 VIP。',
+                  'Purchase and register: the account and VIP are activated after payment.',
+                ),
+              ),
+              const SizedBox(height: 12),
+              _field(
+                _accountIdController,
+                _t('8 位数字账号 ID', '8-digit account ID'),
+                keyboardType: TextInputType.number,
+              ),
+              _field(
+                _purchasePasswordController,
+                _t('登录密码（至少 8 位）', 'Password (at least 8 characters)'),
+                password: true,
+              ),
+              _field(
+                _purchaseEmailController,
+                _t('邮箱（可选）', 'Email (optional)'),
+                keyboardType: TextInputType.emailAddress,
+              ),
+              _field(
+                _inviteCodeController,
+                _t('邀请码（可选）', 'Invitation code (optional)'),
+              ),
+              _buildPurchaseForm(registration: true),
+            ] else ...[
+              _field(
+                _registerEmailController,
+                _t('邮箱', 'Email'),
+                keyboardType: TextInputType.emailAddress,
+              ),
+              _field(
+                _registerPasswordController,
+                _t('密码（8 至 128 位）', 'Password (8–128 characters)'),
+                password: true,
+              ),
+              _field(
+                _inviteCodeController,
+                _t('邀请码（可选）', 'Invitation code (optional)'),
+              ),
+              _actionButton(_t('注册', 'Register'), _register),
+            ],
+            const SizedBox(height: 10),
+            TextButton(
+              onPressed: _busy
+                  ? null
+                  : () => setState(() {
+                        _showRegister = !_showRegister;
+                        _error = '';
+                        _notice = '';
+                      }),
+              child: Text(
+                _showRegister
+                    ? _t('已有账号？返回登录', 'Already registered? Log in')
+                    : _t('没有账号？立即注册', 'No account? Register'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildProfileCard() {
+    final accountId = (_user['account_id'] ?? _user['invite_code'] ?? '').toString();
+    final email = (_user['email'] ?? '').toString();
+    final permanent = _vip['is_permanent'] == true;
+    final active = _vip['vip_active'] == true;
+    final days = _vip['vip_remaining_days'];
+    final expires = (_vip['vip_expires_at'] ?? '').toString();
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const CircleAvatar(child: Icon(Icons.person_outline_rounded)),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _t('会员账号', 'Member account'),
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      Text(accountId.isEmpty ? '—' : accountId),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: _t('复制会员 ID', 'Copy member ID'),
+                  onPressed: () => _copy(accountId),
+                  icon: const Icon(Icons.copy_rounded),
+                ),
+              ],
+            ),
+            const Divider(height: 24),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(
+                active ? Icons.verified_rounded : Icons.lock_outline_rounded,
+                color: active ? Colors.green : null,
+              ),
+              title: Text(active ? 'VIP' : _t('普通会员', 'Free member')),
+              subtitle: Text(
+                permanent
+                    ? _t('永久 VIP', 'Lifetime VIP')
+                    : active
+                        ? _t('剩余天数：', 'Days remaining: ') + (days?.toString() ?? '—')
+                        : _t('尚未开通 VIP', 'VIP is not active'),
+              ),
+            ),
+            if (expires.isNotEmpty && !permanent)
+              Text(_t('到期时间：', 'Expires: ') + expires),
+            const SizedBox(height: 8),
+            if (email.isNotEmpty)
+              Text(_t('邮箱：', 'Email: ') + email)
+            else
+              Text(_t('尚未绑定邮箱', 'No email linked')),
+            const SizedBox(height: 8),
+            Text(
+              _t('邀请人数：', 'Invited members: ') +
+                  (_user['total_invited'] ?? 0).toString(),
+            ),
+            Text(
+              _t('邀请奖励天数：', 'Invitation reward days: ') +
+                  (_user['total_reward_days'] ?? 0).toString(),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton(
+              onPressed: () => setState(() => _showEmailTools = !_showEmailTools),
+              child: Text(_t('修改 / 绑定邮箱', 'Update email')),
+            ),
+            if (_showEmailTools) ...[
+              const SizedBox(height: 10),
+              _field(
+                _newEmailController,
+                _t('新邮箱地址', 'New email address'),
+                keyboardType: TextInputType.emailAddress,
+              ),
+              _actionButton(_t('保存邮箱', 'Save email'), _updateEmail),
+            ],
+            OutlinedButton(
+              onPressed: () => setState(() => _showPasswordTools = !_showPasswordTools),
+              child: Text(_t('修改密码', 'Change password')),
+            ),
+            if (_showPasswordTools) ...[
+              const SizedBox(height: 10),
+              _field(_currentPasswordController, _t('当前密码', 'Current password'), password: true),
+              _field(_newPasswordController, _t('新密码（至少 8 位）', 'New password (at least 8 characters)'), password: true),
+              _actionButton(_t('确认修改', 'Change password'), _changePassword),
+            ],
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: _busy ? null : _logout,
+              icon: const Icon(Icons.logout_rounded),
+              label: Text(_t('退出登录', 'Log out')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPurchaseForm({required bool registration}) {
+    if (_catalogLoading) {
+      return const Padding(
+        padding: EdgeInsets.all(16),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+    if (_packages.isEmpty || _methods.isEmpty) {
+      return Column(
+        children: [
+          Text(_t('尚未取得套餐或支付方式。', 'Packages or payment methods are not loaded.')),
+          const SizedBox(height: 8),
+          OutlinedButton(
+            onPressed: _busy ? null : () => _loadCatalog(force: true),
+            child: Text(_t('加载 / 刷新套餐和支付方式', 'Load / refresh packages and payment methods')),
+          ),
+        ],
+      );
+    }
+
+    final currencies = _selectedCurrencies;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DropdownButtonFormField<String>(
+          value: _packageId,
+          isExpanded: true,
+          decoration: InputDecoration(
+            labelText: _t('选择 VIP 套餐', 'Choose VIP package'),
+            border: const OutlineInputBorder(),
+          ),
+          items: _packages.map((item) {
+            final days = item['vip_days'];
+            final duration = days.toString() == '0'
+                ? _t('永久 VIP', 'Lifetime VIP')
+                : days.toString() + _t(' 天', ' days');
+            return DropdownMenuItem(
+              value: item['id'].toString(),
+              child: Text(
+                item['name'].toString() +
+                    ' · ' +
+                    duration +
+                    ' · \$' +
+                    item['price'].toString(),
+                overflow: TextOverflow.ellipsis,
+              ),
+            );
+          }).toList(),
+          onChanged: (value) => setState(() => _packageId = value),
+        ),
+        const SizedBox(height: 12),
+        DropdownButtonFormField<String>(
+          value: _methodCode,
+          isExpanded: true,
+          decoration: InputDecoration(
+            labelText: _t('支付方式', 'Payment method'),
+            border: const OutlineInputBorder(),
+          ),
+          items: _methods.map((item) {
+            return DropdownMenuItem(
+              value: item['code'].toString(),
+              child: Text(item['name'].toString()),
+            );
+          }).toList(),
+          onChanged: (value) {
+            setState(() {
+              _methodCode = value;
+              final available = _selectedCurrencies;
+              _currencyCode = available.isEmpty ? null : available.first['code'].toString();
+            });
+          },
+        ),
+        const SizedBox(height: 12),
+        DropdownButtonFormField<String>(
+          value: currencies.any((item) => item['code'].toString() == _currencyCode)
+              ? _currencyCode
+              : null,
+          isExpanded: true,
+          decoration: InputDecoration(
+            labelText: _t('币种 / 网络', 'Currency / network'),
+            border: const OutlineInputBorder(),
+          ),
+          items: currencies.map((item) {
+            final name = (item['name'] ?? item['code'] ?? '').toString();
+            final network = (item['network'] ?? '').toString();
+            return DropdownMenuItem(
+              value: item['code'].toString(),
+              child: Text(
+                network.isEmpty ? name : name + ' · ' + network,
+                overflow: TextOverflow.ellipsis,
+              ),
+            );
+          }).toList(),
+          onChanged: (value) => setState(() => _currencyCode = value),
+        ),
+        const SizedBox(height: 12),
+        _actionButton(
+          registration ? _t('创建购买订单', 'Create purchase order') : _t('购买 VIP', 'Buy VIP'),
+          () => _createPayment(registration: registration),
+        ),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton.icon(
+            onPressed: _busy ? null : () => _loadCatalog(force: true),
+            icon: const Icon(Icons.refresh_rounded),
+            label: Text(_t('刷新列表', 'Refresh')),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPurchaseCard() {
+    return Card(
+      child: ExpansionTile(
+        initiallyExpanded: _purchaseExpanded,
+        onExpansionChanged: (expanded) {
+          setState(() => _purchaseExpanded = expanded);
+          if (expanded && _packages.isEmpty) _loadCatalog();
+        },
+        leading: const Icon(Icons.workspace_premium_outlined),
+        title: Text(_t('购买 VIP', 'Buy VIP')),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        children: [
+          if (!_loggedIn && !MemberPage.purchaseRegistrationMode)
+            Text(_t('普通邮箱注册模式下，请先注册并登录，再购买 VIP。', 'In email registration mode, register and log in before purchasing VIP.')),
+          if (_loggedIn || MemberPage.purchaseRegistrationMode)
+            _buildPurchaseForm(registration: !_loggedIn),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRedeemCard() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(_t('卡密兑换', 'Redeem VIP card'), style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 12),
+            _field(_redeemController, _t('输入 VIP 卡密', 'Enter VIP card code')),
+            _actionButton(_t('立即兑换', 'Redeem now'), _redeem),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildOrdersCard() {
+    return Card(
+      child: ExpansionTile(
+        initiallyExpanded: false,
+        onExpansionChanged: (expanded) {
+          setState(() => _ordersExpanded = expanded);
+          if (expanded && _orders.isEmpty) _loadOrders();
+        },
+        leading: const Icon(Icons.receipt_long_outlined),
+        title: Text(_t('购买订单', 'Purchase orders')),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        children: [
+          if (_ordersLoading) const CircularProgressIndicator(),
+          if (!_ordersLoading && _orders.isEmpty)
+            Text(_t('暂无购买订单', 'No purchase orders')),
+          ..._orders.map((order) {
+            final status = (order['status'] ?? '').toString();
+            return ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text((order['package_name'] ?? '').toString()),
+              subtitle: Text(
+                (order['order_no'] ?? '').toString() +
+                    '\n' +
+                    _t('金额：', 'Amount: ') +
+                    '\$' +
+                    (order['amount'] ?? '').toString() +
+                    ' · ' +
+                    _orderStatusText(status),
+              ),
+              isThreeLine: true,
+              trailing: IconButton(
+                tooltip: _t('复制订单号', 'Copy order number'),
+                icon: const Icon(Icons.copy_rounded),
+                onPressed: () => _copy((order['order_no'] ?? '').toString()),
+              ),
+            );
+          }),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: _ordersLoading ? null : _loadOrders,
+              child: Text(_t('刷新订单', 'Refresh orders')),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPaymentCard() {
+    if (_paymentResult == null) return const SizedBox.shrink();
+    final order = _mapOf(_paymentResult!['order']);
+    final payment = _mapOf(_paymentResult!['payment']);
+    final action = _mapOf(payment['action']);
+    final orderNo = (order['order_no'] ?? '').toString();
+    final actionType = (action['type'] ?? '').toString();
+
+    final values = <MapEntry<String, String>>[];
+    for (final entry in action.entries) {
+      if (entry.value == null || entry.value is Map || entry.value is List) continue;
+      final value = entry.value.toString().trim();
+      if (value.isNotEmpty && !['type', 'url', 'qr_code', 'button_text'].contains(entry.key)) {
+        values.add(MapEntry(entry.key, value));
+      }
+    }
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(_t('付款信息', 'Payment details'), style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 8),
+            if (orderNo.isNotEmpty) Text(_t('订单号：', 'Order: ') + orderNo),
+            if (order['status'] != null)
+              Text(_t('订单状态：', 'Status: ') + _orderStatusText(order['status'].toString())),
+            if (actionType.isNotEmpty)
+              Text(_t('付款类型：', 'Action: ') + actionType),
+            const Divider(),
+            ...values.map((entry) => ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(entry.key),
+                  subtitle: SelectableText(entry.value),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.copy_rounded),
+                    onPressed: () => _copy(entry.value),
+                  ),
+                )),
+            if ((action['qr_code'] ?? '').toString().startsWith('http'))
+              OutlinedButton.icon(
+                onPressed: () => _openUrl(action['qr_code'].toString()),
+                icon: const Icon(Icons.qr_code_2_rounded),
+                label: Text(_t('打开付款二维码', 'Open payment QR')),
+              ),
+            if ((action['url'] ?? '').toString().startsWith('http'))
+              FilledButton.icon(
+                onPressed: () => _openUrl(action['url'].toString()),
+                icon: const Icon(Icons.open_in_new_rounded),
+                label: Text(
+                  (action['button_text'] ?? '').toString().isEmpty
+                      ? _t('打开付款页面', 'Open payment page')
+                      : action['button_text'].toString(),
+                ),
+              ),
+            OutlinedButton.icon(
+              onPressed: _busy ? null : _refreshPaymentStatus,
+              icon: const Icon(Icons.refresh_rounded),
+              label: Text(_t('查询支付状态', 'Refresh payment status')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return Scaffold(
+        appBar: AppBar(title: Text(_t('个人中心', 'Member Center'))),
+        body: const Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(_t('个人中心', 'Member Center')),
+        actions: [
+          if (_loggedIn)
+            IconButton(
+              tooltip: _t('刷新会员资料', 'Refresh member profile'),
+              onPressed: _busy
+                  ? null
+                  : () async {
+                      setState(() => _busy = true);
+                      try {
+                        await _loadProfile();
+                        if (mounted) setState(() => _notice = _t('资料已刷新', 'Profile refreshed.'));
+                      } catch (error) {
+                        if (mounted) setState(() => _error = error.toString());
+                      } finally {
+                        if (mounted) setState(() => _busy = false);
+                      }
+                    },
+              icon: const Icon(Icons.refresh_rounded),
+            ),
+        ],
+      ),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                _messageArea(),
+                if (_loggedIn) _buildProfileCard() else _buildAuthCard(),
+                if (_loggedIn || MemberPage.purchaseRegistrationMode)
+                  _buildPurchaseCard(),
+                if (_loggedIn) ...[
+                  _buildRedeemCard(),
+                  _buildOrdersCard(),
+                ],
+                _buildPaymentCard(),
+                const SizedBox(height: 24),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

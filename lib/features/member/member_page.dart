@@ -2436,6 +2436,25 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
     }
   }
 
+  String _paymentFieldValue(String key, String value) {
+    if (!_isChinese) return value;
+    if (key == 'payment_status' || key == 'status') {
+      switch (value.toLowerCase()) {
+        case 'waiting':
+        case 'pending': return '等待付款';
+        case 'confirming': return '确认中';
+        case 'confirmed': return '已确认';
+        case 'sending': return '处理中';
+        case 'finished':
+        case 'paid': return '支付成功';
+        case 'failed':
+        case 'refunded': return '支付失败 / 已退款';
+        case 'expired': return '已过期';
+      }
+    }
+    return value;
+  }
+
   Future<void> _createPayment({required bool registration}) async {
     if (_busy) return;
     if (_packageId == null || _methodCode == null || _currencyCode == null) {
@@ -3255,7 +3274,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
       if (entry.value == null || entry.value is Map || entry.value is List) continue;
       final value = entry.value.toString().trim();
       if (value.isNotEmpty && !['type', 'url', 'qr_code', 'button_text'].contains(entry.key)) {
-        values.add(MapEntry(entry.key, value));
+        values.add(MapEntry(entry.key, _paymentFieldValue(entry.key, value)));
       }
     }
 
@@ -3299,9 +3318,11 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
                 onPressed: () => _openUrl(action['url'].toString()),
                 icon: const Icon(Icons.open_in_new_rounded),
                 label: Text(
-                  (action['button_text'] ?? '').toString().isEmpty
-                      ? _t('打开付款页面', 'Open payment page')
-                      : action['button_text'].toString(),
+                  _isChinese
+                      ? '前往付款'
+                      : ((action['button_text'] ?? '').toString().isEmpty
+                          ? 'Open payment page'
+                          : action['button_text'].toString()),
                 ),
               ),
             OutlinedButton.icon(

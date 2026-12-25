@@ -2049,6 +2049,10 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
   bool _purchaseExpanded = false;
   bool _ordersExpanded = false;
   bool _ordersLoading = false;
+  // 工单与客服：默认折叠，展开时才请求后端。
+  bool _supportExpanded = false;
+  bool _supportLoading = false;
+  List<Map<String, dynamic>> _supportConversations = [];
   bool _catalogLoading = false;
   bool _showPasswordTools = false;
   bool _showEmailTools = false;
@@ -3558,6 +3562,357 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
     );
   }
 
+  // 加载当前会员的工单列表；只在用户展开工单区域时请求。
+  Future<void> _loadSupportConversations() async {
+    if (_supportLoading) return;
+    setState(() => _supportLoading = true);
+    try {
+      final data = await _request('/api/support/conversations');
+      if (!mounted) return;
+      setState(() {
+        _supportConversations = (data['conversations'] as List? ?? [])
+            .map((item) => _mapOf(item))
+            .toList();
+      });
+    } catch (error) {
+      if (mounted) _showSupportMessage(error.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _supportLoading = false);
+    }
+  }
+
+  void _showSupportMessage(String message) {
+    if (!mounted || message.trim().isEmpty) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(message),
+        behavior: SnackBarBehavior.floating,
+      ));
+  }
+
+  // 创建工单：主题和内容由后端校验，重复待回复主题会显示后端提示。
+  Future<void> _createSupportConversation() async {
+    final subjectController = TextEditingController();
+    final contentController = TextEditingController();
+    String dialogError = '';
+    bool submitting = false;
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text(_t('提交工单', 'Create a ticket')),
+          content: SizedBox(
+            width: 480,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: subjectController,
+                    maxLength: 120,
+                    decoration: InputDecoration(
+                      labelText: _t('工单主题', 'Subject'),
+                      hintText: _t('简要描述你遇到的问题', 'Briefly describe the issue'),
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: contentController,
+                    minLines: 4,
+                    maxLines: 7,
+                    maxLength: 5000,
+                    decoration: InputDecoration(
+                      labelText: _t('问题内容', 'Message'),
+                      hintText: _t('请详细描述问题，方便客服处理', 'Describe the issue in detail'),
+                      alignLabelWithHint: true,
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                  if (dialogError.isNotEmpty)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        dialogError,
+                        style: TextStyle(color: Theme.of(context).colorScheme.error),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: submitting ? null : () => Navigator.of(dialogContext).pop(),
+              child: Text(_t('取消', 'Cancel')),
+            ),
+            FilledButton.icon(
+              onPressed: submitting ? null : () async {
+                final subject = subjectController.text.trim();
+                final content = contentController.text.trim();
+                if (subject.isEmpty || content.isEmpty) {
+                  setDialogState(() {
+                    dialogError = _t('请填写工单主题和问题内容。', 'Enter a subject and message.');
+                  });
+                  return;
+                }
+                setDialogState(() {
+                  submitting = true;
+                  dialogError = '';
+                });
+                try {
+                  await _request(
+                    '/api/support/conversations',
+                    method: 'POST',
+                    body: {'subject': subject, 'content': content},
+                  );
+                  if (dialogContext.mounted) Navigator.of(dialogContext).pop();
+                  await _loadSupportConversations();
+                  _showSupportMessage(_t('工单已提交', 'Ticket submitted.'));
+                } catch (error) {
+                  setDialogState(() {
+                    submitting = false;
+                    dialogError = error.toString().replaceFirst('Exception: ', '');
+                  });
+                }
+              },
+              icon: submitting
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.send_rounded),
+              label: Text(_t('提交', 'Submit')),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    subjectController.dispose();
+    contentController.dispose();
+  }
+
+  // 查看工单消息；打开时后端会将客服消息标记为已读。
+  Future<void> _openSupportConversation(Map<String, dynamic> conversation) async {
+    final id = (conversation['id'] ?? '').toString();
+    if (id.isEmpty) return;
+
+    Map<String, dynamic> detail;
+    try {
+      detail = await _request('/api/support/conversations/${Uri.encodeComponent(id)}');
+    } catch (error) {
+      _showSupportMessage(error.toString().replaceFirst('Exception: ', ''));
+      return;
+    }
+    if (!mounted) return;
+
+    final replyController = TextEditingController();
+    var messages = (detail['messages'] as List? ?? []).map((item) => _mapOf(item)).toList();
+    var sending = false;
+    var dialogError = '';
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text(_t('工单详情', 'Ticket details')),
+          content: SizedBox(
+            width: 520,
+            height: 440,
+            child: Column(
+              children: [
+                Expanded(
+                  child: messages.isEmpty
+                      ? Center(child: Text(_t('暂无消息', 'No messages')))
+                      : ListView.separated(
+                          itemCount: messages.length,
+                          separatorBuilder: (_, __) => const SizedBox(height: 8),
+                          itemBuilder: (context, index) {
+                            final message = messages[index];
+                            final isAdmin = message['sender_role'] == 'admin';
+                            return Align(
+                              alignment: isAdmin ? Alignment.centerLeft : Alignment.centerRight,
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(maxWidth: 420),
+                                child: Card(
+                                  color: isAdmin
+                                      ? Theme.of(context).colorScheme.surfaceContainerHighest
+                                      : Theme.of(context).colorScheme.primaryContainer,
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(12),
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(isAdmin ? _t('客服', 'Support') : _t('我', 'Me')),
+                                        const SizedBox(height: 5),
+                                        SelectableText((message['content'] ?? '').toString()),
+                                        if ((message['created_at'] ?? '').toString().isNotEmpty) ...[
+                                          const SizedBox(height: 5),
+                                          Text(
+                                            message['created_at'].toString(),
+                                            style: Theme.of(context).textTheme.bodySmall,
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: replyController,
+                  minLines: 2,
+                  maxLines: 4,
+                  maxLength: 5000,
+                  decoration: InputDecoration(
+                    hintText: _t('输入消息，回复客服…', 'Write a reply to support…'),
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+                if (dialogError.isNotEmpty)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      dialogError,
+                      style: TextStyle(color: Theme.of(context).colorScheme.error),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: sending ? null : () => Navigator.of(dialogContext).pop(),
+              child: Text(_t('关闭', 'Close')),
+            ),
+            FilledButton.icon(
+              onPressed: sending ? null : () async {
+                final content = replyController.text.trim();
+                if (content.isEmpty) {
+                  setDialogState(() => dialogError = _t('请输入回复内容。', 'Enter a message first.'));
+                  return;
+                }
+                setDialogState(() {
+                  sending = true;
+                  dialogError = '';
+                });
+                try {
+                  final path = '/api/support/conversations/${Uri.encodeComponent(id)}';
+                  await _request(path, method: 'POST', body: {'content': content});
+                  final refreshed = await _request(path);
+                  setDialogState(() {
+                    messages = (refreshed['messages'] as List? ?? []).map((item) => _mapOf(item)).toList();
+                    sending = false;
+                    replyController.clear();
+                  });
+                  await _loadSupportConversations();
+                } catch (error) {
+                  setDialogState(() {
+                    sending = false;
+                    dialogError = error.toString().replaceFirst('Exception: ', '');
+                  });
+                }
+              },
+              icon: sending
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.send_rounded),
+              label: Text(_t('发送回复', 'Send reply')),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    replyController.dispose();
+    await _loadSupportConversations();
+  }
+
+  String _supportSubject(String firstMessage) {
+    final match = RegExp(r'^【([^】]+)】').firstMatch(firstMessage);
+    if (match != null) return match.group(1) ?? firstMessage;
+    final firstLine = firstMessage.split('\n').first.trim();
+    return firstLine.isEmpty ? _t('工单', 'Ticket') : firstLine;
+  }
+
+  Widget _buildSupportCard() {
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: ExpansionTile(
+        initiallyExpanded: _supportExpanded,
+        onExpansionChanged: (expanded) {
+          setState(() => _supportExpanded = expanded);
+          if (expanded && _supportConversations.isEmpty) _loadSupportConversations();
+        },
+        leading: const Icon(Icons.support_agent_rounded),
+        title: Text(_t('工单与客服', 'Support & Tickets')),
+        subtitle: _supportConversations.isEmpty
+            ? null
+            : Text(_t('${_supportConversations.length} 个工单', '${_supportConversations.length} tickets')),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        children: [
+          Align(
+            alignment: Alignment.centerRight,
+            child: Wrap(
+              spacing: 8,
+              children: [
+                TextButton.icon(
+                  onPressed: _supportLoading ? null : _loadSupportConversations,
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: Text(_t('刷新', 'Refresh')),
+                ),
+                FilledButton.icon(
+                  onPressed: _createSupportConversation,
+                  icon: const Icon(Icons.add_rounded),
+                  label: Text(_t('提交工单', 'New ticket')),
+                ),
+              ],
+            ),
+          ),
+          if (_supportLoading)
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (_supportConversations.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Text(_t('暂无工单记录', 'No support tickets yet.')),
+            )
+          else
+            ..._supportConversations.map((item) {
+              final firstMessage = (item['first_message'] ?? '').toString();
+              final lastMessage = (item['last_message'] ?? '').toString();
+              final unread = int.tryParse((item['unread_count'] ?? 0).toString()) ?? 0;
+              final waiting = item['last_sender_role'] != 'admin';
+              return ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(
+                  unread > 0 ? Icons.mark_chat_unread_rounded : Icons.chat_bubble_outline_rounded,
+                  color: unread > 0 ? Theme.of(context).colorScheme.primary : null,
+                ),
+                title: Text(_supportSubject(firstMessage), maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text(
+                  (waiting ? _t('等待客服回复', 'Waiting for support') : _t('客服已回复', 'Support replied')) +
+                      (lastMessage.isEmpty ? '' : '\n$lastMessage'),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: unread > 0
+                    ? Badge(label: Text(unread.toString()), child: const Icon(Icons.chevron_right_rounded))
+                    : const Icon(Icons.chevron_right_rounded),
+                isThreeLine: true,
+                onTap: () => _openSupportConversation(item),
+              );
+            }),
+        ],
+      ),
+    );
+  }
+
   Widget _buildOrdersCard() {
     return Card(
       child: ExpansionTile(
@@ -3946,6 +4301,8 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
                   _buildRedeemCard(),
                   const SizedBox(height: 12),
                   _buildOrdersCard(),
+                  const SizedBox(height: 12),
+                  _buildSupportCard(),
                   const SizedBox(height: 12),
                 ] else
                   _buildAuthCard(),

@@ -3119,8 +3119,8 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
     final email = (_user['email'] ?? '').toString();
     final permanent = _vip['is_permanent'] == true;
     final active = _vip['vip_active'] == true;
-    final days = permanent ? null : _calculateVipRemainingDays(expires);
     final expires = (_vip['vip_expires_at'] ?? '').toString();
+    final days = permanent ? null : _calculateVipRemainingDays(expires);
     final colors = Theme.of(context).colorScheme;
 
     Widget infoItem(IconData icon, String label, String value) {

@@ -3734,6 +3734,9 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
       final detail = await _request('/api/support/conversations/${Uri.encodeComponent(id)}');
       if (!mounted) return;
 
+      // 详情已加载，聊天窗口即将打开，立即停止列表项的加载圈。
+      setState(() => _openingSupportId = null);
+
       final replyController = TextEditingController();
       final chatScrollController = ScrollController();
       Timer? messageRefreshTimer;
@@ -3745,6 +3748,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
       var dialogError = '';
 
       // 有新消息时滚动到底部；首次打开也定位到最新消息。
+      var initialScrollScheduled = false;
       void scrollChatToBottom({bool animate = true}) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!chatScrollController.hasClients) return;
@@ -3765,6 +3769,12 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
         context: context,
         builder: (dialogContext) => StatefulBuilder(
           builder: (context, setDialogState) {
+            // 首次构建聊天内容后，立即定位到最底部。
+            if (!initialScrollScheduled) {
+              initialScrollScheduled = true;
+              scrollChatToBottom(animate: false);
+            }
+
             // 定时器只在聊天窗口建立后启动；窗口关闭后会立即取消。
             messageRefreshTimer ??= Timer.periodic(
               const Duration(seconds: 30),
@@ -3794,7 +3804,6 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
                     setDialogState(() => messages = updatedMessages);
                     if (hasNewSupportReply) {
                       scrollChatToBottom();
-                      await _loadSupportConversations();
                     }
                   }
                 } catch (error) {
@@ -3906,7 +3915,6 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
                         replyController.clear();
                       });
                       scrollChatToBottom();
-                      await _loadSupportConversations();
                     } catch (error) {
                       setDialogState(() {
                         sending = false;
@@ -3925,11 +3933,10 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
         ),
       );
 
-      // 关闭窗口后停止轮询，并释放聊天输入框及滚动控制器。
+      // 关闭窗口后只停止轮询并释放控制器，不再额外刷新工单列表。
       messageRefreshTimer?.cancel();
       replyController.dispose();
       chatScrollController.dispose();
-      await _loadSupportConversations();
     } catch (error) {
       _showSupportMessage(error.toString().replaceFirst('Exception: ', ''));
     } finally {

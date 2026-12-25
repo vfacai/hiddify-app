@@ -3434,6 +3434,154 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
     );
   }
 
+  // 统一的底部选择面板：限制最大高度，选项较多时只在面板内部滚动。
+  Future<String?> _showPurchaseSelection({
+    required String title,
+    required List<Map<String, String>> options,
+    required String? selectedValue,
+  }) {
+    return showModalBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) {
+        final colors = Theme.of(sheetContext).colorScheme;
+        return Container(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(sheetContext).size.height * 0.65,
+          ),
+          decoration: BoxDecoration(
+            color: colors.surface,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          child: SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox(height: 10),
+                Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: colors.onSurfaceVariant.withValues(alpha: 0.35),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 14, 12, 10),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          title,
+                          style: Theme.of(sheetContext).textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: _t('关闭', 'Close'),
+                        onPressed: () => Navigator.of(sheetContext).pop(),
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+                    ],
+                  ),
+                ),
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                    itemCount: options.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 4),
+                    itemBuilder: (context, index) {
+                      final option = options[index];
+                      final value = option['value'] ?? '';
+                      final selected = value == selectedValue;
+                      final subtitle = option['subtitle'] ?? '';
+                      return Material(
+                        color: selected ? colors.primaryContainer : Colors.transparent,
+                        borderRadius: BorderRadius.circular(14),
+                        child: ListTile(
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          title: Text(
+                            option['title'] ?? value,
+                            style: TextStyle(
+                              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                              color: selected ? colors.onPrimaryContainer : null,
+                            ),
+                          ),
+                          subtitle: subtitle.isEmpty
+                              ? null
+                              : Text(
+                                  subtitle,
+                                  style: TextStyle(
+                                    color: selected
+                                        ? colors.onPrimaryContainer.withValues(alpha: 0.8)
+                                        : null,
+                                  ),
+                                ),
+                          trailing: selected
+                              ? Icon(Icons.check_circle_rounded, color: colors.primary)
+                              : Icon(Icons.circle_outlined, color: colors.outlineVariant),
+                          onTap: () => Navigator.of(sheetContext).pop(value),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  // 选择入口统一使用表单样式，点击后打开受限高度的底部面板。
+  Widget _purchaseSelector({
+    required String label,
+    required String value,
+    required IconData icon,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: _busy ? null : onTap,
+        child: InputDecorator(
+          decoration: InputDecoration(
+            labelText: label,
+            floatingLabelBehavior: FloatingLabelBehavior.always,
+            contentPadding: const EdgeInsets.fromLTRB(12, 16, 12, 16),
+            border: const OutlineInputBorder(
+              borderRadius: BorderRadius.all(Radius.circular(12)),
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(icon, size: 20, color: Theme.of(context).colorScheme.primary),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodyLarge,
+                ),
+              ),
+              const Icon(Icons.keyboard_arrow_down_rounded),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildPurchaseForm({required bool registration}) {
     if (_catalogLoading) {
       return const Padding(
@@ -3455,87 +3603,113 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
     }
 
     final currencies = _selectedCurrencies;
+    final selectedPackage = _packages.cast<Map<String, dynamic>?>().firstWhere(
+          (item) => item?['id'].toString() == _packageId,
+          orElse: () => null,
+        );
+    final selectedMethod = _methods.cast<Map<String, dynamic>?>().firstWhere(
+          (item) => item?['code'].toString() == _methodCode,
+          orElse: () => null,
+        );
+    final selectedCurrency = currencies.cast<Map<String, dynamic>?>().firstWhere(
+          (item) => item?['code'].toString() == _currencyCode,
+          orElse: () => null,
+        );
+
+    String packageLabel(Map<String, dynamic>? item) {
+      if (item == null) return _t('请选择 VIP 套餐', 'Choose a VIP package');
+      final days = item['vip_days'];
+      final duration = days.toString() == '0'
+          ? _t('永久 VIP', 'Lifetime VIP')
+          : days.toString() + _t(' 天', ' days');
+      return item['name'].toString() + ' · ' + duration + ' · $' + item['price'].toString();
+    }
+
+    String currencyLabel(Map<String, dynamic>? item) {
+      if (item == null) return _t('请选择币种 / 网络', 'Choose currency / network');
+      final name = (item['name'] ?? item['code'] ?? '').toString();
+      final network = (item['network'] ?? '').toString();
+      return network.isEmpty ? name : '$name · $network';
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (!registration) ...[
-          DropdownButtonFormField<String>(
-            value: _packageId,
-            isExpanded: true,
-            decoration: InputDecoration(
-              labelText: _t('选择 VIP 套餐', 'Choose VIP package'),
-              floatingLabelBehavior: FloatingLabelBehavior.always,
-              contentPadding: const EdgeInsets.fromLTRB(12, 20, 12, 16),
-              border: const OutlineInputBorder(),
-            ),
-            items: _packages.map((item) {
-              final days = item['vip_days'];
-              final duration = days.toString() == '0'
-                  ? _t('永久 VIP', 'Lifetime VIP')
-                  : days.toString() + _t(' 天', ' days');
-              return DropdownMenuItem(
-                value: item['id'].toString(),
-                child: Text(
-                  item['name'].toString() +
-                      ' · ' +
-                      duration +
-                      ' · \$' +
-                      item['price'].toString(),
-                  overflow: TextOverflow.ellipsis,
-                ),
+          _purchaseSelector(
+            label: _t('选择 VIP 套餐', 'Choose VIP package'),
+            value: packageLabel(selectedPackage),
+            icon: Icons.workspace_premium_outlined,
+            onTap: () async {
+              final options = _packages.map((item) {
+                final days = item['vip_days'];
+                final duration = days.toString() == '0'
+                    ? _t('永久 VIP', 'Lifetime VIP')
+                    : days.toString() + _t(' 天', ' days');
+                return {
+                  'value': item['id'].toString(),
+                  'title': item['name'].toString(),
+                  'subtitle': duration + ' · $' + item['price'].toString(),
+                };
+              }).toList();
+              final value = await _showPurchaseSelection(
+                title: _t('选择 VIP 套餐', 'Choose VIP package'),
+                options: options,
+                selectedValue: _packageId,
               );
-            }).toList(),
-            onChanged: (value) => setState(() => _packageId = value),
+              if (value != null && mounted) setState(() => _packageId = value);
+            },
           ),
           const SizedBox(height: 12),
         ],
-        DropdownButtonFormField<String>(
-          value: _methodCode,
-          isExpanded: true,
-          decoration: InputDecoration(
-            labelText: _t('支付方式', 'Payment method'),
-            floatingLabelBehavior: FloatingLabelBehavior.always,
-            contentPadding: const EdgeInsets.fromLTRB(12, 20, 12, 16),
-            border: const OutlineInputBorder(),
-          ),
-          items: _methods.map((item) {
-            return DropdownMenuItem(
-              value: item['code'].toString(),
-              child: Text(item['name'].toString()),
+        _purchaseSelector(
+          label: _t('支付方式', 'Payment method'),
+          value: (selectedMethod?['name'] ?? _t('请选择支付方式', 'Choose payment method')).toString(),
+          icon: Icons.account_balance_wallet_outlined,
+          onTap: () async {
+            final options = _methods.map((item) => {
+                  'value': item['code'].toString(),
+                  'title': item['name'].toString(),
+                  'subtitle': (item['description'] ?? '').toString(),
+                }).toList();
+            final value = await _showPurchaseSelection(
+              title: _t('选择支付方式', 'Choose payment method'),
+              options: options,
+              selectedValue: _methodCode,
             );
-          }).toList(),
-          onChanged: (value) {
-            setState(() {
-              _methodCode = value;
-              final available = _selectedCurrencies;
-              _currencyCode = available.isEmpty ? null : available.first['code'].toString();
-            });
+            if (value != null && mounted) {
+              setState(() {
+                _methodCode = value;
+                final available = _selectedCurrencies;
+                _currencyCode = available.isEmpty ? null : available.first['code'].toString();
+              });
+            }
           },
         ),
         const SizedBox(height: 12),
-        DropdownButtonFormField<String>(
-          value: currencies.any((item) => item['code'].toString() == _currencyCode)
-              ? _currencyCode
-              : null,
-          isExpanded: true,
-          decoration: InputDecoration(
-            labelText: _t('币种 / 网络', 'Currency / network'),
-            floatingLabelBehavior: FloatingLabelBehavior.always,
-            contentPadding: const EdgeInsets.fromLTRB(12, 20, 12, 16),
-            border: const OutlineInputBorder(),
-          ),
-          items: currencies.map((item) {
-            final name = (item['name'] ?? item['code'] ?? '').toString();
-            final network = (item['network'] ?? '').toString();
-            return DropdownMenuItem(
-              value: item['code'].toString(),
-              child: Text(
-                network.isEmpty ? name : name + ' · ' + network,
-                overflow: TextOverflow.ellipsis,
-              ),
-            );
-          }).toList(),
-          onChanged: (value) => setState(() => _currencyCode = value),
+        _purchaseSelector(
+          label: _t('币种 / 网络', 'Currency / network'),
+          value: currencyLabel(selectedCurrency),
+          icon: Icons.currency_exchange_rounded,
+          onTap: currencies.isEmpty
+              ? () {}
+              : () async {
+                  final options = currencies.map((item) {
+                    final name = (item['name'] ?? item['code'] ?? '').toString();
+                    final network = (item['network'] ?? '').toString();
+                    return {
+                      'value': item['code'].toString(),
+                      'title': name,
+                      'subtitle': network,
+                    };
+                  }).toList();
+                  final value = await _showPurchaseSelection(
+                    title: _t('选择币种 / 网络', 'Choose currency / network'),
+                    options: options,
+                    selectedValue: _currencyCode,
+                  );
+                  if (value != null && mounted) setState(() => _currencyCode = value);
+                },
         ),
         const SizedBox(height: 12),
         _actionButton(

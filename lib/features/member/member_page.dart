@@ -3109,8 +3109,8 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
                 Icons.public_rounded,
                 _t('社区推广', 'Community promotion'),
                 _t(
-                  '在社交平台、网站论坛发布 HiYaVPN 介绍，或参与相关帖子讨论和回复。',
-                  'Post about HiYaVPN on social platforms or website forums, or contribute to relevant discussions.',
+                  '在社交平台和网站论坛发布分享 HiYaVPN，或回复参与相关话题讨论，让更多人了解 HiYaVPN。（例如：X、Reddit、Facebook、Telegram、V2EX、网站、论坛等）',
+                  'Share HiYaVPN on social media and online forums, or participate in relevant discussions by replying to posts to help more people discover HiYaVPN. (Examples: X, Reddit, Facebook, Telegram, V2EX, websites, and online forums.)',
                 ),
               ),
               const SizedBox(height: 12),
@@ -3118,13 +3118,13 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
                 Icons.confirmation_number_outlined,
                 _t('提交链接申请奖励', 'Submit a link for review'),
                 _t(
-                  '发布后复制帖子 URL，进入「工单与客服」提交链接。客服审核通过后，可获得更多 VIP 福利。',
-                  'Copy the post URL and submit it through “Support & Tickets”. After support reviews it, you may receive additional VIP benefits.',
+                  '发布或回复分享内容后，复制对应的帖子或网页链接，前往「工单与客服」提交。经客服审核通过后，即可获得额外 VIP天数、VIP兑换卡密或专属节点使用权等奖励。',
+                  'After sharing HiYaVPN in a post or reply, copy the post or webpage URL and submit it through "Support & Tickets". Once approved by our support team, you may receive extra VIP days, VIP redemption codes, or access to exclusive nodes as a reward.',
                 ),
               ),
               const SizedBox(height: 12),
               Text(
-                _t('额外奖励以客服审核结果为准。', 'Additional rewards are subject to support review.'),
+                _t('发布或回复分享内容时，建议尽量带上自己的邀请链接或邀请码，以便确认归属。额外奖励将以客服审核结果为准。', 'When sharing HiYaVPN in a post or reply, we recommend including your invitation link or code whenever possible to help us identify the referral. Additional rewards are subject to our support team’s review.'),
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
@@ -3672,8 +3672,8 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
                   const SizedBox(height: 6),
                   Text(
                     _t(
-                      '好友通过你的链接注册并绑定邀请码后，自动获得 $inviteeRewardDays 天免费 VIP；你也会获得 $inviterRewardDays 天 VIP 奖励！快把 HiYaVPN 分享给朋友吧！',
-                      'When friends register through your link and bind your code, they automatically receive $inviteeRewardDays days of free VIP, and you earn $inviterRewardDays reward days too. Share HiYaVPN with your friends!',
+                      '好友通过你的邀请链接注册，或手动填写你的邀请码完成绑定后，自动获得 $inviteeRewardDays 天免费 VIP；你也会获得 $inviterRewardDays 天 VIP 奖励！快把 HiYaVPN 分享给朋友吧！',
+                      'Friends who register through your invitation link or manually enter your invitation code will receive $inviteeRewardDays days of free VIP, and you will earn $inviterRewardDays days of VIP rewards too. Share HiYaVPN with your friends!',
                     ),
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                           color: colors.onSurfaceVariant,

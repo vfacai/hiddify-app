@@ -3723,7 +3723,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
     contentController.dispose();
   }
 
-  // 查看工单消息；打开时后端会将客服消息标记为已读。
+  // 查看工单消息；聊天窗口打开期间每 30 秒自动检查客服回复。
   Future<void> _openSupportConversation(Map<String, dynamic> conversation) async {
     final id = (conversation['id'] ?? '').toString();
     if (id.isEmpty || _openingSupportId != null) return;
@@ -3734,129 +3734,202 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
       final detail = await _request('/api/support/conversations/${Uri.encodeComponent(id)}');
       if (!mounted) return;
 
-    final replyController = TextEditingController();
-    var messages = (detail['messages'] as List? ?? []).map((item) => _mapOf(item)).toList();
-    var sending = false;
-    var dialogError = '';
+      final replyController = TextEditingController();
+      final chatScrollController = ScrollController();
+      Timer? messageRefreshTimer;
+      var refreshInProgress = false;
+      var messages = (detail['messages'] as List? ?? [])
+          .map((item) => _mapOf(item))
+          .toList();
+      var sending = false;
+      var dialogError = '';
 
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: Text(_t('工单详情', 'Ticket details')),
-          content: SizedBox(
-            width: 520,
-            height: 440,
-            child: Column(
-              children: [
-                Expanded(
-                  child: messages.isEmpty
-                      ? Center(child: Text(_t('暂无消息', 'No messages')))
-                      : ListView.separated(
-                          itemCount: messages.length,
-                          separatorBuilder: (_, __) => const SizedBox(height: 8),
-                          itemBuilder: (context, index) {
-                            final message = messages[index];
-                            final isAdmin = message['sender_role'] == 'admin';
-                            return Align(
-                              alignment: isAdmin ? Alignment.centerLeft : Alignment.centerRight,
-                              child: ConstrainedBox(
-                                constraints: const BoxConstraints(maxWidth: 420),
-                                child: Card(
-                                  color: isAdmin
-                                      ? Theme.of(context).colorScheme.surfaceContainerHighest
-                                      : Theme.of(context).colorScheme.primaryContainer,
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(12),
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text(isAdmin ? _t('客服', 'Support') : _t('我', 'Me')),
-                                        const SizedBox(height: 5),
-                                        SelectableText((message['content'] ?? '').toString()),
-                                        if ((message['created_at'] ?? '').toString().isNotEmpty) ...[
-                                          const SizedBox(height: 5),
-                                          Text(
-                                            message['created_at'].toString(),
-                                            style: Theme.of(context).textTheme.bodySmall,
-                                          ),
-                                        ],
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: replyController,
-                  minLines: 2,
-                  maxLines: 4,
-                  maxLength: 5000,
-                  decoration: InputDecoration(
-                    hintText: _t('输入消息，回复客服…', 'Write a reply to support…'),
-                    border: const OutlineInputBorder(),
-                  ),
-                ),
-                if (dialogError.isNotEmpty)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      dialogError,
-                      style: TextStyle(color: Theme.of(context).colorScheme.error),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: sending ? null : () => Navigator.of(dialogContext).pop(),
-              child: Text(_t('关闭', 'Close')),
-            ),
-            FilledButton.icon(
-              onPressed: sending ? null : () async {
-                final content = replyController.text.trim();
-                if (content.isEmpty) {
-                  setDialogState(() => dialogError = _t('请输入回复内容。', 'Enter a message first.'));
-                  return;
-                }
-                setDialogState(() {
-                  sending = true;
-                  dialogError = '';
-                });
+      // 有新消息时滚动到底部；首次打开也定位到最新消息。
+      void scrollChatToBottom({bool animate = true}) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!chatScrollController.hasClients) return;
+          final position = chatScrollController.position;
+          if (animate) {
+            chatScrollController.animateTo(
+              position.maxScrollExtent,
+              duration: const Duration(milliseconds: 250),
+              curve: Curves.easeOut,
+            );
+          } else {
+            chatScrollController.jumpTo(position.maxScrollExtent);
+          }
+        });
+      }
+
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (context, setDialogState) {
+            // 定时器只在聊天窗口建立后启动；窗口关闭后会立即取消。
+            messageRefreshTimer ??= Timer.periodic(
+              const Duration(seconds: 30),
+              (_) async {
+                if (!dialogContext.mounted || refreshInProgress || sending) return;
+                refreshInProgress = true;
                 try {
                   final path = '/api/support/conversations/${Uri.encodeComponent(id)}';
-                  await _request(path, method: 'POST', body: {'content': content});
                   final refreshed = await _request(path);
-                  setDialogState(() {
-                    messages = (refreshed['messages'] as List? ?? []).map((item) => _mapOf(item)).toList();
-                    sending = false;
-                    replyController.clear();
+                  if (!dialogContext.mounted) return;
+
+                  final updatedMessages = (refreshed['messages'] as List? ?? [])
+                      .map((item) => _mapOf(item))
+                      .toList();
+
+                  // 只在检测到新的客服消息时自动滚动，避免打扰用户查看历史内容。
+                  final oldMessageKeys = messages
+                      .map((message) => '${message['id'] ?? message['created_at']}|${message['sender_role']}|${message['content']}')
+                      .toSet();
+                  final hasNewSupportReply = updatedMessages.any((message) {
+                    final key = '${message['id'] ?? message['created_at']}|${message['sender_role']}|${message['content']}';
+                    return message['sender_role'] == 'admin' && !oldMessageKeys.contains(key);
                   });
-                  await _loadSupportConversations();
+
+                  if (updatedMessages.length != messages.length ||
+                      hasNewSupportReply) {
+                    setDialogState(() => messages = updatedMessages);
+                    if (hasNewSupportReply) {
+                      scrollChatToBottom();
+                      await _loadSupportConversations();
+                    }
+                  }
                 } catch (error) {
-                  setDialogState(() {
-                    sending = false;
-                    dialogError = error.toString().replaceFirst('Exception: ', '');
-                  });
+                  // 自动刷新失败不打断聊天；用户仍可继续发送消息或等待下次刷新。
+                  debugPrint('工单消息自动刷新失败：$error');
+                } finally {
+                  refreshInProgress = false;
                 }
               },
-              icon: sending
-                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Icon(Icons.send_rounded),
-              label: Text(_t('发送回复', 'Send reply')),
-            ),
-          ],
-        ),
-      ),
-    );
+            );
 
-    replyController.dispose();
-    await _loadSupportConversations();
+            return AlertDialog(
+              title: Text(_t('工单详情', 'Ticket details')),
+              content: SizedBox(
+                width: 520,
+                height: 440,
+                child: Column(
+                  children: [
+                    Expanded(
+                      child: messages.isEmpty
+                          ? Center(child: Text(_t('暂无消息', 'No messages')))
+                          : ListView.separated(
+                              controller: chatScrollController,
+                              itemCount: messages.length,
+                              separatorBuilder: (_, __) => const SizedBox(height: 8),
+                              itemBuilder: (context, index) {
+                                final message = messages[index];
+                                final isAdmin = message['sender_role'] == 'admin';
+                                return Align(
+                                  alignment: isAdmin ? Alignment.centerLeft : Alignment.centerRight,
+                                  child: ConstrainedBox(
+                                    constraints: const BoxConstraints(maxWidth: 420),
+                                    child: Card(
+                                      color: isAdmin
+                                          ? Theme.of(context).colorScheme.surfaceContainerHighest
+                                          : Theme.of(context).colorScheme.primaryContainer,
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(12),
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text(isAdmin ? _t('客服', 'Support') : _t('我', 'Me')),
+                                            const SizedBox(height: 5),
+                                            SelectableText((message['content'] ?? '').toString()),
+                                            if ((message['created_at'] ?? '').toString().isNotEmpty) ...[
+                                              const SizedBox(height: 5),
+                                              Text(
+                                                message['created_at'].toString(),
+                                                style: Theme.of(context).textTheme.bodySmall,
+                                              ),
+                                            ],
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: replyController,
+                      minLines: 2,
+                      maxLines: 4,
+                      maxLength: 5000,
+                      decoration: InputDecoration(
+                        hintText: _t('输入消息，回复客服…', 'Write a reply to support…'),
+                        border: const OutlineInputBorder(),
+                      ),
+                    ),
+                    if (dialogError.isNotEmpty)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          dialogError,
+                          style: TextStyle(color: Theme.of(context).colorScheme.error),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: sending ? null : () => Navigator.of(dialogContext).pop(),
+                  child: Text(_t('关闭', 'Close')),
+                ),
+                FilledButton.icon(
+                  onPressed: sending ? null : () async {
+                    final content = replyController.text.trim();
+                    if (content.isEmpty) {
+                      setDialogState(() => dialogError = _t('请输入回复内容。', 'Enter a message first.'));
+                      return;
+                    }
+                    setDialogState(() {
+                      sending = true;
+                      dialogError = '';
+                    });
+                    try {
+                      final path = '/api/support/conversations/${Uri.encodeComponent(id)}';
+                      await _request(path, method: 'POST', body: {'content': content});
+                      final refreshed = await _request(path);
+                      final updatedMessages = (refreshed['messages'] as List? ?? [])
+                          .map((item) => _mapOf(item))
+                          .toList();
+                      setDialogState(() {
+                        messages = updatedMessages;
+                        sending = false;
+                        replyController.clear();
+                      });
+                      scrollChatToBottom();
+                      await _loadSupportConversations();
+                    } catch (error) {
+                      setDialogState(() {
+                        sending = false;
+                        dialogError = error.toString().replaceFirst('Exception: ', '');
+                      });
+                    }
+                  },
+                  icon: sending
+                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.send_rounded),
+                  label: Text(_t('发送回复', 'Send reply')),
+                ),
+              ],
+            );
+          },
+        ),
+      );
+
+      // 关闭窗口后停止轮询，并释放聊天输入框及滚动控制器。
+      messageRefreshTimer?.cancel();
+      replyController.dispose();
+      chatScrollController.dispose();
+      await _loadSupportConversations();
     } catch (error) {
       _showSupportMessage(error.toString().replaceFirst('Exception: ', ''));
     } finally {

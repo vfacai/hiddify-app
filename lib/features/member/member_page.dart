@@ -3319,6 +3319,8 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
             isExpanded: true,
             decoration: InputDecoration(
               labelText: _t('选择 VIP 套餐', 'Choose VIP package'),
+              floatingLabelBehavior: FloatingLabelBehavior.always,
+              contentPadding: const EdgeInsets.fromLTRB(12, 20, 12, 16),
               border: const OutlineInputBorder(),
             ),
             items: _packages.map((item) {
@@ -3347,6 +3349,8 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
           isExpanded: true,
           decoration: InputDecoration(
             labelText: _t('支付方式', 'Payment method'),
+            floatingLabelBehavior: FloatingLabelBehavior.always,
+            contentPadding: const EdgeInsets.fromLTRB(12, 20, 12, 16),
             border: const OutlineInputBorder(),
           ),
           items: _methods.map((item) {
@@ -3371,6 +3375,8 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
           isExpanded: true,
           decoration: InputDecoration(
             labelText: _t('币种 / 网络', 'Currency / network'),
+            floatingLabelBehavior: FloatingLabelBehavior.always,
+            contentPadding: const EdgeInsets.fromLTRB(12, 20, 12, 16),
             border: const OutlineInputBorder(),
           ),
           items: currencies.map((item) {
@@ -3414,7 +3420,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
         },
         leading: const Icon(Icons.workspace_premium_outlined),
         title: Text(_t('购买 VIP', 'Buy VIP')),
-        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
         children: [
           if (!_loggedIn && !MemberPage.purchaseRegistrationMode)
             Text(_t('普通邮箱注册模式下，请先注册并登录，再购买 VIP。', 'In email registration mode, register and log in before purchasing VIP.')),
@@ -3820,7 +3826,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
             constraints: const BoxConstraints(maxWidth: 720),
             child: ListView(
               controller: _pageScrollController,
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.fromLTRB(0, 16, 16, 16),
               children: [
                 if (_loggedIn) ...[
                   _buildProfileCard(),

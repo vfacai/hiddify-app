@@ -2383,9 +2383,10 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
   }
 
   List<Map<String, dynamic>> get _selectedCurrencies {
-    final method = _methods.where((item) =>
-        item['code'].toString() == _methodCode).firstOrNull;
-    if (method == null) return [];
+    final matchingMethods = _methods.where((item) =>
+        item['code'].toString() == _methodCode).toList();
+    if (matchingMethods.isEmpty) return [];
+    final method = matchingMethods.first;
     return (method['currencies'] as List? ?? [])
         .map((item) => _mapOf(item))
         .toList();
@@ -2467,7 +2468,10 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
         _paymentResult = {
           ...?_paymentResult,
           'order': updatedOrder,
-          if (data['payment'] != null) 'payment': data['payment'],
+          'payment': {
+            ..._mapOf(_paymentResult?['payment']),
+            ..._mapOf(data['payment']),
+          },
         };
         _notice = _orderStatusText((updatedOrder['status'] ?? '').toString());
       });

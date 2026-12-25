@@ -3110,8 +3110,39 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
     final active = _vip['vip_active'] == true;
     final days = _vip['vip_remaining_days'];
     final expires = (_vip['vip_expires_at'] ?? '').toString();
+    final colors = Theme.of(context).colorScheme;
+
+    Widget infoItem(IconData icon, String label, String value) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+        decoration: BoxDecoration(
+          color: colors.surfaceContainerHighest.withValues(alpha: 0.55),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, size: 18, color: colors.primary),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(label, style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  )),
+                  const SizedBox(height: 3),
+                  Text(value, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w600)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
 
     return Card(
+      clipBehavior: Clip.antiAlias,
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -3119,17 +3150,26 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
           children: [
             Row(
               children: [
-                const CircleAvatar(child: Icon(Icons.person_outline_rounded)),
+                CircleAvatar(
+                  backgroundColor: colors.primaryContainer,
+                  foregroundColor: colors.onPrimaryContainer,
+                  child: const Icon(Icons.person_outline_rounded),
+                ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        _t('会员账号', 'Member account'),
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      Text(accountId.isEmpty ? '—' : accountId),
+                      Text(_t('会员账号', 'Member account'),
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        )),
+                      const SizedBox(height: 2),
+                      SelectableText(accountId.isEmpty ? '—' : accountId,
+                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.5,
+                        )),
                     ],
                   ),
                 ),
@@ -3140,52 +3180,101 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
                 ),
               ],
             ),
-            const Divider(height: 24),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(
-                active ? Icons.verified_rounded : Icons.lock_outline_rounded,
-                color: active ? Colors.green : null,
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: active
+                      ? [colors.primaryContainer, colors.secondaryContainer]
+                      : [colors.surfaceContainerHighest, colors.surfaceContainer],
+                ),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: colors.outlineVariant),
               ),
-              title: Text(active ? 'VIP' : _t('普通会员', 'Free member')),
-              subtitle: Text(
-                permanent
-                    ? _t('永久 VIP', 'Lifetime VIP')
-                    : active
-                        ? _t('剩余天数：', 'Days remaining: ') + (days?.toString() ?? '—')
-                        : _t('尚未开通 VIP', 'VIP is not active'),
+              child: Row(
+                children: [
+                  Icon(
+                    active ? Icons.verified_rounded : Icons.lock_outline_rounded,
+                    size: 28,
+                    color: active ? Colors.green : colors.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(active ? 'VIP' : _t('普通会员', 'Free member'),
+                          style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.bold,
+                          )),
+                        const SizedBox(height: 3),
+                        Text(
+                          permanent
+                              ? _t('尊享永久 VIP 权益', 'Lifetime VIP membership')
+                              : active
+                                  ? _t('剩余天数：', 'Days remaining: ') + (days?.toString() ?? '—')
+                                  : _t('开通 VIP，解锁完整权益', 'Upgrade to unlock VIP benefits'),
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                        if (expires.isNotEmpty && !permanent) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            _t('到期时间  ', 'Expires  ') + _formatVipExpiry(expires),
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: colors.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
               ),
-            ),
-            if (expires.isNotEmpty && !permanent)
-              Text(_t('到期时间：', 'Expires: ') + _formatVipExpiry(expires)),
-            const SizedBox(height: 8),
-            if (email.isNotEmpty)
-              Text(_t('邮箱：', 'Email: ') + email)
-            else
-              Text(_t('尚未绑定邮箱', 'No email linked')),
-            const SizedBox(height: 8),
-            Text(
-              _t('邀请人数：', 'Invited members: ') +
-                  (_user['total_invited'] ?? 0).toString(),
-            ),
-            Text(
-              _t('邀请奖励天数：', 'Invitation reward days: ') +
-                  (_user['total_reward_days'] ?? 0).toString(),
             ),
             const SizedBox(height: 12),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final itemWidth = (constraints.maxWidth - 10) / 2;
+                return Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    SizedBox(
+                      width: itemWidth,
+                      child: infoItem(Icons.email_outlined, _t('邮箱', 'Email'),
+                        email.isNotEmpty ? email : _t('未绑定', 'Not linked')),
+                    ),
+                    SizedBox(
+                      width: itemWidth,
+                      child: infoItem(Icons.people_outline_rounded,
+                        _t('邀请人数', 'Invited members'),
+                        (_user['total_invited'] ?? 0).toString()),
+                    ),
+                    SizedBox(
+                      width: itemWidth,
+                      child: infoItem(Icons.card_giftcard_rounded,
+                        _t('邀请奖励天数', 'Reward days'),
+                        (_user['total_reward_days'] ?? 0).toString()),
+                    ),
+                  ],
+                );
+              },
+            ),
+            const SizedBox(height: 14),
             OutlinedButton(
               onPressed: () => setState(() => _showEmailTools = !_showEmailTools),
               child: Text(_t('修改 / 绑定邮箱', 'Update email')),
             ),
             if (_showEmailTools) ...[
               const SizedBox(height: 10),
-              _field(
-                _newEmailController,
-                _t('新邮箱地址', 'New email address'),
-                keyboardType: TextInputType.emailAddress,
-              ),
+              _field(_newEmailController, _t('新邮箱地址', 'New email address'),
+                keyboardType: TextInputType.emailAddress),
               _actionButton(_t('保存邮箱', 'Save email'), _updateEmail),
             ],
+            const SizedBox(height: 8),
             OutlinedButton(
               onPressed: () => setState(() => _showPasswordTools = !_showPasswordTools),
               child: Text(_t('修改密码', 'Change password')),
@@ -3196,7 +3285,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
               _field(_newPasswordController, _t('新密码（至少 8 位）', 'New password (at least 8 characters)'), password: true),
               _actionButton(_t('确认修改', 'Change password'), _changePassword),
             ],
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
             OutlinedButton.icon(
               onPressed: _busy ? null : _logout,
               icon: const Icon(Icons.logout_rounded),
@@ -3433,17 +3522,17 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
 
   Widget _buildRedeemCard() {
     return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(_t('卡密兑换', 'Redeem VIP card'), style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 12),
-            _field(_redeemController, _t('输入 VIP 卡密', 'Enter VIP card code')),
-            _actionButton(_t('立即兑换', 'Redeem now'), _redeem),
-          ],
-        ),
+      clipBehavior: Clip.antiAlias,
+      child: ExpansionTile(
+        initiallyExpanded: false,
+        leading: const Icon(Icons.confirmation_number_outlined),
+        title: Text(_t('卡密兑换', 'Redeem VIP card')),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        children: [
+          _field(_redeemController, _t('输入 VIP 卡密', 'Enter VIP card code')),
+          const SizedBox(height: 8),
+          _actionButton(_t('立即兑换', 'Redeem now'), _redeem),
+        ],
       ),
     );
   }

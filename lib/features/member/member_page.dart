@@ -41,6 +41,9 @@ import 'package:hiddify/features/profile/model/profile_entity.dart';
 // ============================================================
 
 class MemberPage {
+  // 官网分享链接：将下面的域名改成正式官网即可。
+  static const String invitationBaseUrl = 'https://你的官网/';
+
   // VIP 状态开关：false 表示未开通 VIP，true 表示已开通 VIP。
   // 后续接入真实会员系统时，只需要将这里替换为实际 VIP 状态。
   static bool isVip = false;
@@ -3619,20 +3622,58 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
                               ),
                         ),
                       ),
-                      FilledButton.tonalIcon(
-                        onPressed: (_user['invite_code'] ?? accountId).toString().isEmpty
-                            ? null
-                            : () => _copy((_user['invite_code'] ?? accountId).toString()),
-                        icon: const Icon(Icons.copy_rounded, size: 18),
-                        label: Text(_t('复制', 'Copy')),
-                      ),
                     ],
                   ),
                   const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: (_user['invite_code'] ?? accountId).toString().isEmpty
+                              ? null
+                              : () {
+                                  final code = (_user['invite_code'] ?? accountId).toString();
+                                  final baseUri = Uri.parse(MemberPage.invitationBaseUrl);
+                                  final inviteUrl = baseUri.replace(
+                                    queryParameters: {
+                                      ...baseUri.queryParameters,
+                                      'invite_code': code,
+                                    },
+                                  ).toString();
+                                  _copy(inviteUrl);
+                                },
+                          icon: const Icon(Icons.link_rounded, size: 18),
+                          label: Text(_t('复制链接', 'Copy link')),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: FilledButton.tonalIcon(
+                          onPressed: (_user['invite_code'] ?? accountId).toString().isEmpty
+                              ? null
+                              : () => _copy((_user['invite_code'] ?? accountId).toString()),
+                          icon: const Icon(Icons.copy_rounded, size: 18),
+                          label: Text(_t('复制 ID', 'Copy ID')),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
                   Text(
                     _t(
-                      '🎁 邀请好友，一起畅享免费 VIP！\\n\\n好友绑定你的邀请码后，自动获得 $inviteeRewardDays 天免费 VIP；你也会获得 $inviterRewardDays 天 VIP 奖励！邀请越多，福利越多，快把 HiYaVPN 分享给朋友吧！',
-                      '🎁 Invite friends and enjoy free VIP together!\\n\\nAfter binding your code, each friend automatically receives $inviteeRewardDays days of free VIP, and you earn $inviterRewardDays VIP reward days too. The more friends you invite, the more you earn. Share HiYaVPN today!',
+                      '🎁 邀请好友，一起畅享免费 VIP！',
+                      '🎁 Invite friends and enjoy free VIP together!',
+                    ),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                          fontWeight: FontWeight.w700,
+                        ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    _t(
+                      '好友通过你的链接注册并绑定邀请码后，自动获得 $inviteeRewardDays 天免费 VIP；你也会获得 $inviterRewardDays 天 VIP 奖励！快把 HiYaVPN 分享给朋友吧！',
+                      'When friends register through your link and bind your code, they automatically receive $inviteeRewardDays days of free VIP, and you earn $inviterRewardDays reward days too. Share HiYaVPN with your friends!',
                     ),
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                           color: colors.onSurfaceVariant,

@@ -2041,7 +2041,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
   static const String _catalogCacheKey = 'member_catalog_cache';
   static const Duration _catalogCacheDuration = Duration(hours: 1);
 
-  bool _loading = true;
+  // 页面不等待会员接口：先显示登录/注册入口，资料在后台验证。
   bool _busy = false;
   bool _loggedIn = false;
   bool _showRegister = false;
@@ -3556,13 +3556,6 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) {
-      return Scaffold(
-        appBar: AppBar(title: Text(_t('个人中心', 'Member Center'))),
-        body: const Center(child: CircularProgressIndicator()),
-      );
-    }
-
     return Scaffold(
       appBar: AppBar(
         title: Text(_t('个人中心', 'Member Center')),
@@ -3594,6 +3587,8 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
             child: ListView(
               padding: const EdgeInsets.all(16),
               children: [
+                // 错误和成功提示只占列表顶部的一小块区域，不替换或遮挡页面主体。
+                _messageArea(),
                 if (_loggedIn) _buildProfileCard() else _buildAuthCard(),
                 if (_loggedIn) _buildPurchaseCard(),
                 if (_loggedIn) ...[
@@ -3607,23 +3602,6 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
           ),
         ),
       ),
-      bottomNavigationBar: (_error.isNotEmpty || _notice.isNotEmpty)
-          ? SafeArea(
-              child: Material(
-                elevation: 8,
-                color: Theme.of(context).scaffoldBackgroundColor,
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 720),
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                      child: _messageArea(),
-                    ),
-                  ),
-                ),
-              ),
-            )
-          : null,
     );
   }
 }

@@ -2053,6 +2053,9 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
   bool _supportExpanded = false;
   bool _supportLoading = false;
   List<Map<String, dynamic>> _supportConversations = [];
+  String? _openingSupportId;
+  bool _supportWasAway = false;
+  bool _supportRefreshScheduled = false;
   bool _catalogLoading = false;
   bool _showPasswordTools = false;
   bool _showEmailTools = false;
@@ -2105,6 +2108,33 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
     WidgetsBinding.instance.addObserver(this);
     _generatePurchaseAccountId();
     _initialize();
+  }
+
+  // 从其他页面返回个人中心时，如果工单区域仍展开，则刷新列表。
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final isCurrent = ModalRoute.of(context)?.isCurrent ?? true;
+    if (!isCurrent) {
+      _supportWasAway = true;
+      return;
+    }
+
+    if (_supportWasAway) {
+      _supportWasAway = false;
+      if (_loggedIn && _supportExpanded && !_supportRefreshScheduled) {
+        _supportRefreshScheduled = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _supportRefreshScheduled = false;
+          if (mounted &&
+              _loggedIn &&
+              _supportExpanded &&
+              (ModalRoute.of(context)?.isCurrent ?? true)) {
+            _loadSupportConversations();
+          }
+        });
+      }
+    }
   }
 
   // 从后台返回前台时触发一次本地重建，按当前时间重新计算 VIP 剩余天数，不请求后端。
@@ -3695,16 +3725,13 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
   // 查看工单消息；打开时后端会将客服消息标记为已读。
   Future<void> _openSupportConversation(Map<String, dynamic> conversation) async {
     final id = (conversation['id'] ?? '').toString();
-    if (id.isEmpty) return;
+    if (id.isEmpty || _openingSupportId != null) return;
 
-    Map<String, dynamic> detail;
+    // 请求详情期间锁定列表，避免连续点击打开多个窗口。
+    setState(() => _openingSupportId = id);
     try {
-      detail = await _request('/api/support/conversations/${Uri.encodeComponent(id)}');
-    } catch (error) {
-      _showSupportMessage(error.toString().replaceFirst('Exception: ', ''));
-      return;
-    }
-    if (!mounted) return;
+      final detail = await _request('/api/support/conversations/${Uri.encodeComponent(id)}');
+      if (!mounted) return;
 
     final replyController = TextEditingController();
     var messages = (detail['messages'] as List? ?? []).map((item) => _mapOf(item)).toList();
@@ -3829,6 +3856,9 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
 
     replyController.dispose();
     await _loadSupportConversations();
+    } finally {
+      if (mounted) setState(() => _openingSupportId = null);
+    }
   }
 
   String _supportSubject(String firstMessage) {
@@ -3888,6 +3918,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
               final lastMessage = (item['last_message'] ?? '').toString();
               final unread = int.tryParse((item['unread_count'] ?? 0).toString()) ?? 0;
               final waiting = item['last_sender_role'] != 'admin';
+              final isOpening = _openingSupportId == (item['id'] ?? '').toString();
               return ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: Icon(
@@ -3901,11 +3932,17 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
-                trailing: unread > 0
-                    ? Badge(label: Text(unread.toString()), child: const Icon(Icons.chevron_right_rounded))
-                    : const Icon(Icons.chevron_right_rounded),
+                trailing: isOpening
+                    ? const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : unread > 0
+                        ? Badge(label: Text(unread.toString()), child: const Icon(Icons.chevron_right_rounded))
+                        : const Icon(Icons.chevron_right_rounded),
                 isThreeLine: true,
-                onTap: () => _openSupportConversation(item),
+                onTap: _openingSupportId != null ? null : () => _openSupportConversation(item),
               );
             }),
         ],

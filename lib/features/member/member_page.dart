@@ -3856,6 +3856,8 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
 
     replyController.dispose();
     await _loadSupportConversations();
+    } catch (error) {
+      _showSupportMessage(error.toString().replaceFirst('Exception: ', ''));
     } finally {
       if (mounted) setState(() => _openingSupportId = null);
     }

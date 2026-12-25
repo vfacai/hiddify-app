@@ -2056,6 +2056,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
   String _cookie = '';
   String _error = '';
   String _notice = '';
+  bool _messageSnackBarScheduled = false;
   String _orderType = 'member';
   String _successDialogOrderNo = '';
 
@@ -3557,6 +3558,30 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
 
   @override
   Widget build(BuildContext context) {
+    // 已登录状态下，操作反馈统一使用浮动提示，不长期占据页面顶部。
+    if (_loggedIn &&
+        !_messageSnackBarScheduled &&
+        (_error.isNotEmpty || _notice.isNotEmpty)) {
+      _messageSnackBarScheduled = true;
+      final message = _error.isNotEmpty ? _error : _notice;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(message),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        setState(() {
+          _error = '';
+          _notice = '';
+          _messageSnackBarScheduled = false;
+        });
+      });
+    }
+
     return Scaffold(
       appBar: AppBar(
         title: Text(_t('个人中心', 'Member Center')),
@@ -3589,7 +3614,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
               padding: const EdgeInsets.all(16),
               children: [
                 // 错误和成功提示只占列表顶部的一小块区域，不替换或遮挡页面主体。
-                _messageArea(),
+                if (!_loggedIn) _messageArea(),
                 if (_loggedIn) _buildProfileCard() else _buildAuthCard(),
                 if (_loggedIn) _buildPurchaseCard(),
                 if (_loggedIn) ...[

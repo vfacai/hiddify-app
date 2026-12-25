@@ -4099,7 +4099,26 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
                       Expanded(
                         child: Text(
                           _t('金额：', 'Amount: ') +
-                              '\
+                              '\$' +
+                              (order['amount'] ?? '').toString(),
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                      ),
+                      Text(
+                        _orderStatusText(status),
+                        style: TextStyle(
+                          color: status == 'paid'
+                              ? Colors.green
+                              : Theme.of(context).colorScheme.onSurfaceVariant,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          }),
           Align(
             alignment: Alignment.centerRight,
             child: TextButton(

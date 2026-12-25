@@ -2313,7 +2313,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
       _showLocalValidation(_t('请输入有效的邮箱地址。', 'Enter a valid email address.'));
       return;
     }
-    if (password.length < 8 || password.length > 128) {
+    if (password.trim().isEmpty || password.length < 8 || password.length > 128) {
       _showLocalValidation(_t(
         '密码长度必须为 8 至 128 位。',
         'Password must be 8–128 characters long.',
@@ -2520,7 +2520,8 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
       if (!RegExp(r'^\d{8}$').hasMatch(_accountIdController.text.trim())) {
         _generatePurchaseAccountId();
       }
-      if (_purchasePasswordController.text.length < 8 ||
+      if (_purchasePasswordController.text.trim().isEmpty ||
+          _purchasePasswordController.text.length < 8 ||
           _purchasePasswordController.text.length > 128) {
         _showLocalValidation(_t(
           '密码长度必须为 8 至 128 位。',
@@ -2748,7 +2749,9 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
       _showLocalValidation(_t('请输入当前密码。', 'Enter your current password.'));
       return;
     }
-    if (newPassword.length < 8 || newPassword.length > 128) {
+    if (newPassword.trim().isEmpty ||
+        newPassword.length < 8 ||
+        newPassword.length > 128) {
       _showLocalValidation(_t(
         '新密码长度必须为 8 至 128 位。',
         'New password must be 8–128 characters long.',

@@ -3187,8 +3187,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
               children: [
                 _messageArea(),
                 if (_loggedIn) _buildProfileCard() else _buildAuthCard(),
-                if (_loggedIn || MemberPage.purchaseRegistrationMode)
-                  _buildPurchaseCard(),
+                if (_loggedIn) _buildPurchaseCard(),
                 if (_loggedIn) ...[
                   _buildRedeemCard(),
                   _buildOrdersCard(),

@@ -2938,15 +2938,22 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogBuilderContext, setDialogState) => AlertDialog(
-          title: Text(_t('绑定邀请人', 'Bind an inviter')),
+          title: Text(_t('绑定邀请码，领取免费 VIP', 'Bind an invitation code & claim free VIP')),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(_t(
-                '填写邀请人的邀请码。绑定成功后不能更换，请确认邀请码正确。',
-                'Enter your inviter’s code. This link cannot be changed after binding, so please check it carefully.',
+                '填写好友的邀请码，绑定成功即可自动领取免费 VIP！好友也能获得邀请奖励，双方都有福利。',
+                'Enter your friend’s invitation code and receive free VIP automatically after binding! Your friend also earns an invitation reward, so both of you benefit.',
               )),
+              const SizedBox(height: 6),
+              Text(
+                _t('邀请码绑定后不能更换，请确认填写正确。', 'An invitation code cannot be changed after binding. Please check it carefully.'),
+                style: Theme.of(dialogBuilderContext).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(dialogBuilderContext).colorScheme.onSurfaceVariant,
+                ),
+              ),
               const SizedBox(height: 14),
               TextField(
                 controller: _bindInviterCodeController,
@@ -3010,11 +3017,28 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
                           _user['invited_by_user_id'] =
                               boundUser['invited_by_user_id'] ?? 'bound';
                         });
+
+                        // 绑定成功后刷新会员资料和 VIP 状态，确保奖励到账状态立即更新。
+                        try {
+                          await _loadProfile();
+                        } catch (_) {
+                          // 绑定本身已成功；资料刷新失败时保留本地绑定状态。
+                        }
+                        if (!mounted) return;
+                        setState(() {
+                          _user['invited_by_user_id'] ??= 'bound';
+                        });
                         if (dialogContext.mounted) {
                           Navigator.of(dialogContext).pop();
                         }
                         ScaffoldMessenger.of(this.context).showSnackBar(
-                          SnackBar(content: Text(_t('邀请人绑定成功', 'Inviter bound successfully.'))),
+                          SnackBar(
+                            content: Text(_t(
+                              '恭喜！免费 VIP 奖励已自动到账，快去体验 HiYaVPN 吧！',
+                              'Congratulations! Your free VIP reward has been credited automatically. Enjoy HiYaVPN!',
+                            )),
+                            duration: const Duration(seconds: 4),
+                          ),
                         );
                       } catch (error) {
                         if (!dialogContext.mounted) return;
@@ -3040,6 +3064,12 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
 
   // 已绑定后不再提供修改入口，点击状态按钮时展示其他获取 VIP 福利的方式。
   Future<void> _showReferralBenefitsDialog() async {
+    final rewardSettings = _mapOf(_user['invitation_rewards']);
+    final inviterRewardDays =
+        int.tryParse((rewardSettings['inviter_reward_days'] ?? 7).toString()) ?? 7;
+    final inviteeRewardDays =
+        int.tryParse((rewardSettings['invitee_reward_days'] ?? 3).toString()) ?? 3;
+
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -3067,8 +3097,8 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
                 Icons.people_alt_outlined,
                 _t('邀请好友', 'Invite friends'),
                 _t(
-                  '分享你的专属邀请码，好友使用邀请码注册成功后，系统会记录对应的邀请奖励天数。',
-                  'Share your personal code. When a friend registers with it, the system records the referral reward days.',
+                  '分享你的专属邀请码：好友绑定后自动获得 $inviteeRewardDays 天免费 VIP，你也会自动获得 $inviterRewardDays 天 VIP 奖励！邀请越多，福利越多。',
+                  'Share your personal code: friends receive $inviteeRewardDays days of free VIP automatically after binding, and you receive $inviterRewardDays VIP reward days too! The more friends you invite, the more you earn.',
                 ),
               ),
               const SizedBox(height: 12),
@@ -3372,6 +3402,11 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
   }
 
   Widget _buildProfileCard() {
+    final rewardSettings = _mapOf(_user['invitation_rewards']);
+    final inviterRewardDays =
+        int.tryParse((rewardSettings['inviter_reward_days'] ?? 7).toString()) ?? 7;
+    final inviteeRewardDays =
+        int.tryParse((rewardSettings['invitee_reward_days'] ?? 3).toString()) ?? 3;
     final accountId = (_user['account_id'] ?? _user['invite_code'] ?? '').toString();
     final email = (_user['email'] ?? '').toString();
     final permanent = _vip['is_permanent'] == true;
@@ -3596,8 +3631,8 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
                   const SizedBox(height: 10),
                   Text(
                     _t(
-                      '邀请朋友使用你的邀请码注册，成功后会计入邀请人数和奖励天数统计。',
-                      'Invite friends to register with your code. Successful referrals count toward your invitation and reward-day totals.',
+                      '🎁 邀请好友，一起畅享免费 VIP！好友绑定你的邀请码后，自动获得 $inviteeRewardDays 天免费 VIP；你也会获得 $inviterRewardDays 天 VIP 奖励！邀请越多，福利越多，快把 HiYaVPN 分享给朋友吧！',
+                      '🎁 Invite friends and enjoy free VIP together! After binding your code, each friend automatically receives $inviteeRewardDays days of free VIP, and you earn $inviterRewardDays VIP reward days too. The more friends you invite, the more you earn. Share HiYaVPN today!',
                     ),
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                           color: colors.onSurfaceVariant,

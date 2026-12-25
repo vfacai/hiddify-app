@@ -2076,6 +2076,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
   String? _currencyCode;
 
   final GlobalKey _paymentCardKey = GlobalKey();
+  final ScrollController _pageScrollController = ScrollController();
   final _identifierController = TextEditingController();
   final _loginPasswordController = TextEditingController();
   final _registerEmailController = TextEditingController();
@@ -2122,6 +2123,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
     _newEmailController.dispose();
     _currentPasswordController.dispose();
     _newPasswordController.dispose();
+    _pageScrollController.dispose();
     super.dispose();
   }
 
@@ -2696,6 +2698,23 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  // 已支付订单使用绿色状态标识，未支付状态沿用主题文字颜色。
+  Widget _buildOrderStatus(String status) {
+    final paid = status == 'paid';
+    final color = paid ? Colors.green : Theme.of(context).colorScheme.onSurfaceVariant;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(paid ? Icons.check_circle_rounded : Icons.schedule_rounded, size: 18, color: color),
+        const SizedBox(width: 6),
+        Text(
+          _t('订单状态：', 'Status: ') + _orderStatusText(status),
+          style: TextStyle(color: color, fontWeight: paid ? FontWeight.w600 : FontWeight.normal),
+        ),
+      ],
+    );
   }
 
   String _orderStatusText(String status) {
@@ -3506,7 +3525,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
         return AlertDialog(
           icon: Icon(
             Icons.check_circle_rounded,
-            color: colors.primary,
+            color: Colors.green,
             size: 48,
           ),
           title: Text(_t('付款成功，账号已创建', 'Payment successful')),
@@ -3592,6 +3611,15 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
               'Login is ready. Use your Member ID and registration password.',
             );
     });
+    // 关闭成功弹窗后回到页面顶部，让用户立即看到会员登录表单。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_pageScrollController.hasClients) return;
+      _pageScrollController.animateTo(
+        0,
+        duration: const Duration(milliseconds: 450),
+        curve: Curves.easeInOut,
+      );
+    });
   }
 
   // 登录后独立展示此前创建的注册订单，继续使用原付款链接，不重新创建订单。
@@ -3618,7 +3646,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
           if (accountId.isNotEmpty) SelectableText(_t('待创建会员 ID：', 'New Member ID: ') + accountId),
           if (order['package_name'] != null) Text(_t('购买套餐：', 'Package: ') + order['package_name'].toString()),
           if (order['amount'] != null) Text(_t('订单金额：', 'Amount: ') + order['amount'].toString()),
-          Text(_t('订单状态：', 'Status: ') + _orderStatusText(status)),
+          _buildOrderStatus(status),
           const SizedBox(height: 8),
           if (qrUrl.startsWith('http'))
             OutlinedButton.icon(onPressed: () => _openUrl(qrUrl), icon: const Icon(Icons.qr_code_2_rounded), label: Text(_t('打开付款二维码', 'Open payment QR'))),
@@ -3661,7 +3689,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
             const SizedBox(height: 8),
             if (orderNo.isNotEmpty) Text(_t('订单号：', 'Order: ') + orderNo),
             if (order['status'] != null)
-              Text(_t('订单状态：', 'Status: ') + _orderStatusText(order['status'].toString())),
+              _buildOrderStatus(order['status'].toString()),
             if (actionType.isNotEmpty)
               Text(_t('付款方式：', 'Payment type: ') + _paymentActionText(actionType)),
             if (order['package_name'] != null)
@@ -3769,6 +3797,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 720),
             child: ListView(
+              controller: _pageScrollController,
               padding: const EdgeInsets.all(16),
               children: [
                 if (_loggedIn) _buildProfileCard() else _buildAuthCard(),

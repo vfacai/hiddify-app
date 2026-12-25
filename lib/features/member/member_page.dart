@@ -989,75 +989,15 @@ class MemberCenterHomeEntry extends ConsumerWidget {
   }
 }
 
-// 个人中心页面。会员 API、登录态及 UI 统一放在本文件，避免拆散现有代码。
-class MemberCenterPage extends ConsumerStatefulWidget {
+// 个人中心页面入口保持简单；完整会员中心实现统一放在本文件末尾。
+class MemberCenterPage extends ConsumerWidget {
   const MemberCenterPage({super.key});
 
   @override
-  ConsumerState<MemberCenterPage> createState() => _MemberCenterPageState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    return const MemberCenterContent();
+  }
 }
-
-class _MemberCenterPageState extends ConsumerState<MemberCenterPage> {
-  final _identifierController = TextEditingController();
-  final _passwordController = TextEditingController();
-  final _emailController = TextEditingController();
-  final _accountIdController = TextEditingController();
-  final _confirmPasswordController = TextEditingController();
-  final _redeemController = TextEditingController();
-
-  bool _loading = true;
-  bool _busy = false;
-  bool _registering = false;
-  bool _loggedIn = false;
-  bool _showPurchase = false;
-  String? _error;
-  Map<String, dynamic>? _user;
-  Map<String, dynamic>? _vip;
-  List<Map<String, dynamic>> _packages = [];
-  List<Map<String, dynamic>> _methods = [];
-  List<Map<String, dynamic>> _orders = [];
-  String? _packageId;
-  String? _methodCode;
-  String? _currencyCode;
-  Map<String, dynamic>? _paymentResult;
-
-  bool get _isChinese =>
-      ref.read(localePreferencesProvider).name.startsWith('zh');
-
-  @override
-  void initState() {
-    super.initState();
-    _restoreSession();
-  }
-
-  @override
-  void dispose() {
-    _identifierController.dispose();
-    _passwordController.dispose();
-    _emailController.dispose();
-    _accountIdController.dispose();
-    _confirmPasswordController.dispose();
-    _redeemController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _restoreSession() async {
-    final prefs = await SharedPreferences.getInstance();
-    final cookie = prefs.getString('member_session_cookie');
-    if (cookie != null && cookie.isNotEmpty) {
-      await _loadAccount();
-    } else if (mounted) {
-      setState(() => _loading = false);
-    }
-  }
-
-  Future<Map<String, dynamic>> _request(
-    String path, {
-    String method = 'GET',
-    Map<String, dynamic>? body,
-    bool authenticated = true,
-  }) async {
-    final base = MemberPage.user_api.trim().replaceFirst(RegExp(r'/+
 
 // 路由和导航栏监听这个 Provider，远程配置更新后自动刷新入口。
 final memberCenterVisibilityProvider = StreamProvider<bool>(
@@ -4818,5 +4758,76 @@ class _ManualFreeProfilesSheetState
 }
 
 
+// ============================================================
+// 会员中心完整实现（集中追加在文件末尾，避免分散修改原有功能）
+// ============================================================
 
+// 个人中心页面。会员 API、登录态及 UI 统一放在本文件，避免拆散现有代码。
+class MemberCenterContent extends ConsumerStatefulWidget {
+  const MemberCenterContent({super.key});
 
+  @override
+  ConsumerState<MemberCenterContent> createState() => _MemberCenterContentState();
+}
+
+class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
+  final _identifierController = TextEditingController();
+  final _passwordController = TextEditingController();
+  final _emailController = TextEditingController();
+  final _accountIdController = TextEditingController();
+  final _confirmPasswordController = TextEditingController();
+  final _redeemController = TextEditingController();
+
+  bool _loading = true;
+  bool _busy = false;
+  bool _registering = false;
+  bool _loggedIn = false;
+  bool _showPurchase = false;
+  String? _error;
+  Map<String, dynamic>? _user;
+  Map<String, dynamic>? _vip;
+  List<Map<String, dynamic>> _packages = [];
+  List<Map<String, dynamic>> _methods = [];
+  List<Map<String, dynamic>> _orders = [];
+  String? _packageId;
+  String? _methodCode;
+  String? _currencyCode;
+  Map<String, dynamic>? _paymentResult;
+
+  bool get _isChinese =>
+      ref.read(localePreferencesProvider).name.startsWith('zh');
+
+  @override
+  void initState() {
+    super.initState();
+    _restoreSession();
+  }
+
+  @override
+  void dispose() {
+    _identifierController.dispose();
+    _passwordController.dispose();
+    _emailController.dispose();
+    _accountIdController.dispose();
+    _confirmPasswordController.dispose();
+    _redeemController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _restoreSession() async {
+    final prefs = await SharedPreferences.getInstance();
+    final cookie = prefs.getString('member_session_cookie');
+    if (cookie != null && cookie.isNotEmpty) {
+      await _loadAccount();
+    } else if (mounted) {
+      setState(() => _loading = false);
+    }
+  }
+
+  Future<Map<String, dynamic>> _request(
+    String path, {
+    String method = 'GET',
+    Map<String, dynamic>? body,
+    bool authenticated = true,
+  }) async {
+    final base = MemberPage.user_api.trim().replaceFirst(RegExp(r'/+

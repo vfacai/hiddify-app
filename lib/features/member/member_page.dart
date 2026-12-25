@@ -3067,8 +3067,8 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
                 Icons.people_alt_outlined,
                 _t('邀请好友', 'Invite friends'),
                 _t(
-                  '分享你的专属邀请码，好友使用邀请码注册成功后，你可以按邀请奖励规则获得免费 VIP。',
-                  'Share your personal code. When a friend registers with it, you can earn free VIP under the referral reward rules.',
+                  '分享你的专属邀请码，好友使用邀请码注册成功后，系统会记录对应的邀请奖励天数。',
+                  'Share your personal code. When a friend registers with it, the system records the referral reward days.',
                 ),
               ),
               const SizedBox(height: 12),
@@ -3596,8 +3596,8 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
                   const SizedBox(height: 10),
                   Text(
                     _t(
-                      '邀请朋友使用你的邀请码注册，成功后你和朋友都能获得免费 VIP！',
-                      'Invite a friend to register with your code. You and your friend can both earn free VIP!',
+                      '邀请朋友使用你的邀请码注册，成功后会计入邀请人数和奖励天数统计。',
+                      'Invite friends to register with your code. Successful referrals count toward your invitation and reward-day totals.',
                     ),
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                           color: colors.onSurfaceVariant,

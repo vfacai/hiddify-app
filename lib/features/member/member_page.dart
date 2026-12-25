@@ -53,7 +53,7 @@ class MemberPage {
 static String autoProfilesUrl = '';
 static String manualProfileUrl = '';
 static String manualPaidProfilesUrl = '';
-static String user_api = 'https://member-system.a1dm2in2.workers.dev';
+static const String user_api = 'https://member-system.a1dm2in2.workers.dev';
 
 // 注册模式：A = 普通注册；B = 购买并注册。只需修改这里切换模式。
 static const String registrationMode = 'A';
@@ -424,8 +424,6 @@ static void parseRemoteConfig(
       manualProfileUrl = configValue;
     } else if (configName == 'manualPaidProfilesUrl') {
       manualPaidProfilesUrl = configValue;      
-    } else if (configName == 'user_api') {
-      user_api = configValue;       
     } else if (configName == '_自动删除订阅标题关键词') {
       autoDeleteTitleKeywords = configValue.split('|');
     } else if (configName == '_自动删除订阅链接关键词') {
@@ -2293,8 +2291,14 @@ class _ManualFreeProfilesSheetState
   }
 
   List<Map<String, dynamic>> _currenciesForSelectedMethod() {
-    final method = _methods.where((item) => item['code']?.toString() == _methodCode).firstOrNull;
-    return (method?['currencies'] as List? ?? [])
+    Map<String, dynamic>? selected;
+    for (final item in _methods) {
+      if (item['code']?.toString() == _methodCode) {
+        selected = item;
+        break;
+      }
+    }
+    return (selected?['currencies'] as List? ?? [])
         .whereType<Map>()
         .map((item) => Map<String, dynamic>.from(item))
         .toList();

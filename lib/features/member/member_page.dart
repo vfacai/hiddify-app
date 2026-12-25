@@ -2042,6 +2042,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
   static const Duration _catalogCacheDuration = Duration(hours: 1);
 
   // 页面不等待会员接口：先显示登录/注册入口，资料在后台验证。
+  bool _loading = false;
   bool _busy = false;
   bool _loggedIn = false;
   bool _showRegister = false;

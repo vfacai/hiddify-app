@@ -3565,6 +3565,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
         },
         leading: const Icon(Icons.workspace_premium_outlined),
         title: Text(_t('购买 VIP', 'Buy VIP')),
+        tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
         childrenPadding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
         children: [
           if (!_loggedIn && !MemberPage.purchaseRegistrationMode)
@@ -3583,10 +3584,11 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
         initiallyExpanded: false,
         leading: const Icon(Icons.confirmation_number_outlined),
         title: Text(_t('卡密兑换', 'Redeem VIP card')),
-        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
         children: [
           _field(_redeemController, _t('输入 VIP 卡密', 'Enter VIP card code')),
-          const SizedBox(height: 8),
+          const SizedBox(height: 12),
           _actionButton(_t('立即兑换', 'Redeem now'), _redeem),
         ],
       ),
@@ -4035,38 +4037,453 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
 
   Widget _buildOrdersCard() {
     return Card(
+      clipBehavior: Clip.antiAlias,
       child: ExpansionTile(
         initiallyExpanded: false,
+        tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
         onExpansionChanged: (expanded) {
           setState(() => _ordersExpanded = expanded);
           if (expanded && _orders.isEmpty) _loadOrders();
         },
         leading: const Icon(Icons.receipt_long_outlined),
         title: Text(_t('购买订单', 'Purchase orders')),
-        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
         children: [
-          if (_ordersLoading) const CircularProgressIndicator(),
+          if (_ordersLoading)
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Center(child: CircularProgressIndicator()),
+            ),
           if (!_ordersLoading && _orders.isEmpty)
-            Text(_t('暂无购买订单', 'No purchase orders')),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Center(child: Text(_t('暂无购买订单', 'No purchase orders'))),
+            ),
           ..._orders.map((order) {
             final status = (order['status'] ?? '').toString();
-            return ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text((order['package_name'] ?? '').toString()),
-              subtitle: Text(
-                (order['order_no'] ?? '').toString() +
-                    '\n' +
-                    _t('金额：', 'Amount: ') +
-                    '\$' +
-                    (order['amount'] ?? '').toString() +
-                    ' · ' +
-                    _orderStatusText(status),
+            final orderNo = (order['order_no'] ?? '').toString();
+            return Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(12),
               ),
-              isThreeLine: true,
-              trailing: IconButton(
-                tooltip: _t('复制订单号', 'Copy order number'),
-                icon: const Icon(Icons.copy_rounded),
-                onPressed: () => _copy((order['order_no'] ?? '').toString()),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    (order['package_name'] ?? '').toString(),
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: SelectableText(
+                          orderNo,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: _t('复制订单号', 'Copy order number'),
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.copy_rounded, size: 18),
+                        onPressed: () => _copy(orderNo),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          _t('金额：', 'Amount: ') +
+                              '\
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: _ordersLoading ? null : _loadOrders,
+              child: Text(_t('刷新订单', 'Refresh orders')),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // 仅 Debug 测试：在本地模拟支付成功，不请求后端、不实际开通 VIP。
+  Future<void> _simulatePaymentSuccessForTest() async {
+    if (!kDebugMode || _paymentResult == null) return;
+    final order = _mapOf(_paymentResult!['order']);
+    final payment = _mapOf(_paymentResult!['payment']);
+    final action = _mapOf(payment['action']);
+    final orderNo = (order['order_no'] ?? '').toString();
+    final accountId = (order['account_id'] ?? _accountIdController.text).toString();
+    setState(() {
+      _paymentResult = {
+        ...?_paymentResult,
+        'order': {
+          ...order,
+          'status': 'paid',
+        },
+        'payment': {
+          ...payment,
+          'status': 'finished',
+          'payment_status': 'finished',
+          'action': {
+            ...action,
+            'status': 'finished',
+            'payment_status': 'finished',
+          },
+        },
+      };
+      _notice = _t(
+        '测试模式：已在本地模拟付款成功，未向服务器确认，也未真实开通 VIP。',
+        'Test mode: payment was simulated locally. The server was not notified and no VIP was activated.',
+      );
+    });
+    if (_orderType == 'registration') {
+      await _showRegistrationSuccessDialog(accountId, orderNo);
+    }
+  }
+
+  // 注册订单付款成功后展示账号信息；同一订单只弹出一次。
+  Future<void> _showRegistrationSuccessDialog(
+    String accountId,
+    String orderNo,
+  ) async {
+    if (accountId.trim().isEmpty ||
+        (orderNo.isNotEmpty && _successDialogOrderNo == orderNo)) {
+      return;
+    }
+    if (orderNo.isNotEmpty) _successDialogOrderNo = orderNo;
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        final colors = Theme.of(dialogContext).colorScheme;
+        return AlertDialog(
+          icon: Icon(
+            Icons.check_circle_rounded,
+            color: Colors.green,
+            size: 48,
+          ),
+          title: Text(_t('付款成功，账号已创建', 'Payment successful')),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                _t('请保存好你的会员 ID', 'Please save your Member ID'),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 16,
+                ),
+                decoration: BoxDecoration(
+                  color: colors.primaryContainer,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: SelectableText(
+                        accountId,
+                        textAlign: TextAlign.center,
+                        style: Theme.of(dialogContext).textTheme.headlineMedium?.copyWith(
+                              color: colors.onPrimaryContainer,
+                              fontWeight: FontWeight.bold,
+                              letterSpacing: 1.5,
+                            ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: _t('复制会员 ID', 'Copy Member ID'),
+                      onPressed: () async {
+                        await Clipboard.setData(ClipboardData(text: accountId));
+                        if (dialogContext.mounted) {
+                          ScaffoldMessenger.of(dialogContext).showSnackBar(
+                            SnackBar(content: Text(_t('会员 ID 已复制', 'Member ID copied'))),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.copy_rounded),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                _t(
+                  '以后请使用「会员 ID + 注册时设置的密码」登录。建议截图保存此 ID，并妥善保管注册密码。截图中不会显示密码。',
+                  'Use your Member ID and the password you created during registration to log in next time. You can take a screenshot to save this ID. Keep your password safe; it is not shown here.',
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: Text(_t('确定', 'OK')),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (!mounted) return;
+    setState(() {
+      _showRegister = false;
+      _identifierController.text = accountId;
+      _loginPasswordController.clear();
+      _error = '';
+      _notice = _loggedIn
+          ? _t(
+              '新账号已创建。请先退出当前账号，再使用上方会员 ID 和注册密码登录。',
+              'Your new account is ready. Sign out of the current account, then log in with the Member ID above and your registration password.',
+            )
+          : _t(
+              '已切换到登录界面，请使用会员 ID 和注册时设置的密码登录。',
+              'Login is ready. Use your Member ID and registration password.',
+            );
+    });
+    // 关闭成功弹窗后回到页面顶部，让用户立即看到会员登录表单。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_pageScrollController.hasClients) return;
+      _pageScrollController.animateTo(
+        0,
+        duration: const Duration(milliseconds: 450),
+        curve: Curves.easeInOut,
+      );
+    });
+  }
+
+  // 登录后独立展示此前创建的注册订单，继续使用原付款链接，不重新创建订单。
+  Widget _buildPendingRegistrationOrderCard() {
+    final result = _pendingRegistrationPaymentResult;
+    if (result == null) return const SizedBox.shrink();
+    final order = _mapOf(result['order']);
+    final action = _mapOf(_mapOf(result['payment'])['action']);
+    final orderNo = (order['order_no'] ?? '').toString();
+    final accountId = (order['account_id'] ?? '').toString();
+    final status = (order['status'] ?? '').toString();
+    final paymentUrl = (action['url'] ?? '').toString();
+    final qrUrl = (action['qr_code'] ?? '').toString();
+    return Card(
+      child: ExpansionTile(
+        initiallyExpanded: _pendingRegistrationExpanded,
+        onExpansionChanged: (expanded) => setState(() => _pendingRegistrationExpanded = expanded),
+        leading: const Icon(Icons.person_add_alt_1_outlined),
+        title: Text(_t('之前创建的注册订单', 'Previous registration order')),
+        subtitle: Text(_t('此订单用于创建新账号，不属于当前登录账号。', 'This order creates a new account and is not part of the account currently signed in.')),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        children: [
+          if (orderNo.isNotEmpty) SelectableText(_t('订单号：', 'Order: ') + orderNo),
+          if (accountId.isNotEmpty) SelectableText(_t('待创建会员 ID：', 'New Member ID: ') + accountId),
+          if (order['package_name'] != null) Text(_t('购买套餐：', 'Package: ') + order['package_name'].toString()),
+          if (order['amount'] != null) Text(_t('订单金额：', 'Amount: ') + order['amount'].toString()),
+          _buildOrderStatus(status),
+          const SizedBox(height: 8),
+          if (qrUrl.startsWith('http'))
+            OutlinedButton.icon(onPressed: () => _openUrl(qrUrl), icon: const Icon(Icons.qr_code_2_rounded), label: Text(_t('打开付款二维码', 'Open payment QR'))),
+          if (paymentUrl.startsWith('http'))
+            FilledButton.icon(onPressed: () => _openUrl(paymentUrl), icon: const Icon(Icons.open_in_new_rounded), label: Text(_t('继续支付此注册订单', 'Continue this registration payment'))),
+          OutlinedButton.icon(onPressed: _busy ? null : _refreshPendingRegistrationStatus, icon: const Icon(Icons.refresh_rounded), label: Text(_t('查询此订单状态', 'Refresh this order status'))),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPaymentCard() {
+    if (_paymentResult == null) return const SizedBox.shrink();
+    final order = _mapOf(_paymentResult!['order']);
+    final payment = _mapOf(_paymentResult!['payment']);
+    final action = _mapOf(payment['action']);
+    final orderNo = (order['order_no'] ?? '').toString();
+    final actionType = (action['type'] ?? '').toString();
+    final registrationAccountId = _orderType == 'registration'
+        ? (order['account_id'] ?? '').toString()
+        : '';
+
+    final values = <MapEntry<String, String>>[];
+    for (final entry in action.entries) {
+      if (entry.value == null || entry.value is Map || entry.value is List) continue;
+      final value = entry.value.toString().trim();
+      if (value.isNotEmpty && !['type', 'url', 'qr_code', 'button_text'].contains(entry.key)) {
+        values.add(MapEntry(entry.key, _paymentFieldValue(entry.key, value)));
+      }
+    }
+
+    return Card(
+      key: _paymentCardKey,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(_t('付款信息', 'Payment details'), style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 8),
+            if (orderNo.isNotEmpty) Text(_t('订单号：', 'Order: ') + orderNo),
+            if (order['status'] != null)
+              _buildOrderStatus(order['status'].toString()),
+            if (actionType.isNotEmpty)
+              Text(_t('付款方式：', 'Payment type: ') + _paymentActionText(actionType)),
+            if (order['package_name'] != null)
+              Text(_t('购买套餐：', 'Package: ') + order['package_name'].toString()),
+            if (order['amount'] != null)
+              Text(_t('订单金额：', 'Order amount: ') + '\$' + order['amount'].toString()),
+            if (registrationAccountId.isNotEmpty)
+              SelectableText(_t('会员 ID：', 'Member ID: ') + registrationAccountId),
+            const Divider(),
+            ...values.map((entry) => ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(_paymentFieldLabel(entry.key)),
+                  subtitle: SelectableText(entry.value),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.copy_rounded),
+                    onPressed: () => _copy(entry.value),
+                  ),
+                )),
+            if ((action['qr_code'] ?? '').toString().startsWith('http'))
+              OutlinedButton.icon(
+                onPressed: () => _openUrl(action['qr_code'].toString()),
+                icon: const Icon(Icons.qr_code_2_rounded),
+                label: Text(_t('打开付款二维码', 'Open payment QR')),
+              ),
+            if ((action['url'] ?? '').toString().startsWith('http'))
+              FilledButton.icon(
+                onPressed: () => _openUrl(action['url'].toString()),
+                icon: const Icon(Icons.open_in_new_rounded),
+                label: Text(
+                  _isChinese
+                      ? '前往付款'
+                      : ((action['button_text'] ?? '').toString().isEmpty
+                          ? 'Open payment page'
+                          : action['button_text'].toString()),
+                ),
+              ),
+            if (kDebugMode)
+              OutlinedButton.icon(
+                onPressed: _busy ? null : _simulatePaymentSuccessForTest,
+                icon: const Icon(Icons.bug_report_rounded),
+                label: Text(_t('测试：模拟付款成功', 'Test: simulate payment success')),
+              ),
+            OutlinedButton.icon(
+              onPressed: _busy ? null : _refreshPaymentStatus,
+              icon: const Icon(Icons.refresh_rounded),
+              label: Text(_t('查询支付状态', 'Refresh payment status')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // 登录、注册及已登录操作的反馈统一使用浮动提示，不占据页面顶部。
+    if (!_messageSnackBarScheduled &&
+        (_error.isNotEmpty || _notice.isNotEmpty)) {
+      _messageSnackBarScheduled = true;
+      final message = _error.isNotEmpty ? _error : _notice;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(message),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        setState(() {
+          _error = '';
+          _notice = '';
+          _messageSnackBarScheduled = false;
+        });
+      });
+    }
+
+    return Scaffold(
+      appBar: AppBar(
+        centerTitle: true,
+        title: Text(_t('个人中心', 'Member Center')),
+        actions: [
+          if (_loggedIn)
+            IconButton(
+              tooltip: _t('刷新会员资料', 'Refresh member profile'),
+              onPressed: _busy
+                  ? null
+                  : () async {
+                      setState(() => _busy = true);
+                      try {
+                        await _loadProfile();
+                        if (mounted) setState(() => _notice = _t('资料已刷新', 'Profile refreshed.'));
+                      } catch (error) {
+                        if (mounted) setState(() => _error = error.toString());
+                      } finally {
+                        if (mounted) setState(() => _busy = false);
+                      }
+                    },
+              icon: const Icon(Icons.refresh_rounded),
+            ),
+        ],
+      ),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: ListView(
+              controller: _pageScrollController,
+              padding: const EdgeInsets.fromLTRB(0, 16, 0, 16),
+              children: [
+                if (_loggedIn) ...[
+                  _buildProfileCard(),
+                  const SizedBox(height: 12),
+                  _buildPurchaseCard(),
+                  const SizedBox(height: 12),
+                  _buildRedeemCard(),
+                  const SizedBox(height: 12),
+                  _buildOrdersCard(),
+                  const SizedBox(height: 12),
+                  _buildSupportCard(),
+                  const SizedBox(height: 12),
+                ] else
+                  _buildAuthCard(),
+                _buildPendingRegistrationOrderCard(),
+                _buildPaymentCard(),
+                const SizedBox(height: 24),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+ +
+                              (order['amount'] ?? '').toString(),
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                      ),
+                      Text(
+                        _orderStatusText(status),
+                        style: TextStyle(
+                          color: status == 'paid'
+                              ? Colors.green
+                              : Theme.of(context).colorScheme.onSurfaceVariant,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
               ),
             );
           }),

@@ -3622,7 +3622,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
       final duration = days.toString() == '0'
           ? _t('永久 VIP', 'Lifetime VIP')
           : days.toString() + _t(' 天', ' days');
-      return item['name'].toString() + ' · ' + duration + ' · \ + item['price'].toString(); + item['price'].toString();
+      return item['name'].toString() + ' · ' + duration + ' · \$' + item['price'].toString();
     }
 
     String currencyLabel(Map<String, dynamic>? item) {
@@ -3649,7 +3649,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
                 return {
                   'value': item['id'].toString(),
                   'title': item['name'].toString(),
-                  'subtitle': duration + ' · \ + item['price'].toString(), + item['price'].toString(),
+                  'subtitle': duration + ' · \$' + item['price'].toString(),
                 };
               }).toList();
               final value = await _showPurchaseSelection(

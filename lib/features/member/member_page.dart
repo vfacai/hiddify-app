@@ -3915,7 +3915,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
             constraints: const BoxConstraints(maxWidth: 720),
             child: ListView(
               controller: _pageScrollController,
-              padding: const EdgeInsets.fromLTRB(0, 16, 16, 16),
+              padding: const EdgeInsets.fromLTRB(0, 16, 0, 16),
               children: [
                 if (_loggedIn) ...[
                   _buildProfileCard(),

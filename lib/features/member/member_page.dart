@@ -3320,6 +3320,70 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
               },
             ),
             const SizedBox(height: 14),
+            // 我的邀请码：直接使用 /api/me 返回的邀请码，不额外请求后端。
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: colors.primaryContainer.withValues(alpha: 0.35),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: colors.primary.withValues(alpha: 0.25),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.card_giftcard_rounded, color: colors.primary),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _t('我的邀请码', 'My invitation code'),
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: SelectableText(
+                          (_user['invite_code'] ?? accountId).toString().isNotEmpty
+                              ? (_user['invite_code'] ?? accountId).toString()
+                              : _t('暂无邀请码', 'No invitation code'),
+                          style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                                color: colors.primary,
+                                fontWeight: FontWeight.bold,
+                                letterSpacing: 1.2,
+                              ),
+                        ),
+                      ),
+                      FilledButton.tonalIcon(
+                        onPressed: (_user['invite_code'] ?? accountId).toString().isEmpty
+                            ? null
+                            : () => _copy((_user['invite_code'] ?? accountId).toString()),
+                        icon: const Icon(Icons.copy_rounded, size: 18),
+                        label: Text(_t('复制', 'Copy')),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    _t(
+                      '邀请朋友使用你的邀请码注册，成功后你和朋友都能获得免费 VIP！',
+                      'Invite a friend to register with your code. You and your friend can both earn free VIP!',
+                    ),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                          height: 1.4,
+                        ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
             OutlinedButton(
               onPressed: () => setState(() => _showEmailTools = !_showEmailTools),
               child: Text(_t('修改 / 绑定邮箱', 'Update email')),

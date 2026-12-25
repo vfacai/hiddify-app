@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -3258,6 +3259,37 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
     );
   }
 
+  // 仅 Debug 测试：在本地模拟支付成功，不请求后端、不实际开通 VIP。
+  void _simulatePaymentSuccessForTest() {
+    if (!kDebugMode || _paymentResult == null) return;
+    final order = _mapOf(_paymentResult!['order']);
+    final payment = _mapOf(_paymentResult!['payment']);
+    final action = _mapOf(payment['action']);
+    setState(() {
+      _paymentResult = {
+        ...?_paymentResult,
+        'order': {
+          ...order,
+          'status': 'paid',
+        },
+        'payment': {
+          ...payment,
+          'status': 'finished',
+          'payment_status': 'finished',
+          'action': {
+            ...action,
+            'status': 'finished',
+            'payment_status': 'finished',
+          },
+        },
+      };
+      _notice = _t(
+        '测试模式：已在本地模拟付款成功，未向服务器确认，也未真实开通 VIP。',
+        'Test mode: payment was simulated locally. The server was not notified and no VIP was activated.',
+      );
+    });
+  }
+
   Widget _buildPaymentCard() {
     if (_paymentResult == null) return const SizedBox.shrink();
     final order = _mapOf(_paymentResult!['order']);
@@ -3324,6 +3356,12 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
                           ? 'Open payment page'
                           : action['button_text'].toString()),
                 ),
+              ),
+            if (kDebugMode)
+              OutlinedButton.icon(
+                onPressed: _busy ? null : _simulatePaymentSuccessForTest,
+                icon: const Icon(Icons.bug_report_rounded),
+                label: Text(_t('测试：模拟付款成功', 'Test: simulate payment success')),
               ),
             OutlinedButton.icon(
               onPressed: _busy ? null : _refreshPaymentStatus,

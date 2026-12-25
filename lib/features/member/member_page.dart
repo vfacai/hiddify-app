@@ -2056,6 +2056,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
   String _error = '';
   String _notice = '';
   String _orderType = 'member';
+  String _successDialogOrderNo = '';
 
   Map<String, dynamic> _user = {};
   Map<String, dynamic> _vip = {};
@@ -2550,8 +2551,16 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
         };
         _notice = _orderStatusText((updatedOrder['status'] ?? '').toString());
       });
-      if (updatedOrder['status'] == 'paid' && _loggedIn) {
-        await _loadProfile();
+      if (updatedOrder['status'] == 'paid') {
+        if (_orderType == 'registration') {
+          final accountId = (updatedOrder['account_id'] ??
+                  _mapOf(_paymentResult?['order'])['account_id'] ??
+                  _accountIdController.text)
+              .toString();
+          await _showRegistrationSuccessDialog(accountId, orderNo);
+        } else if (_loggedIn) {
+          await _loadProfile();
+        }
       }
     } catch (error) {
       if (mounted) setState(() => _error = error.toString().replaceFirst('Exception: ', ''));
@@ -2728,11 +2737,12 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
   Widget _messageArea() {
     if (_error.isEmpty && _notice.isEmpty) return const SizedBox.shrink();
     return Column(
+      mainAxisSize: MainAxisSize.min,
       children: [
         if (_error.isNotEmpty)
           Container(
             width: double.infinity,
-            margin: const EdgeInsets.only(bottom: 10),
+            margin: const EdgeInsets.only(bottom: 8),
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               color: Theme.of(context).colorScheme.errorContainer,
@@ -2746,7 +2756,6 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
         if (_notice.isNotEmpty)
           Container(
             width: double.infinity,
-            margin: const EdgeInsets.only(bottom: 10),
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               color: Theme.of(context).colorScheme.secondaryContainer,
@@ -3260,11 +3269,13 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
   }
 
   // 仅 Debug 测试：在本地模拟支付成功，不请求后端、不实际开通 VIP。
-  void _simulatePaymentSuccessForTest() {
+  Future<void> _simulatePaymentSuccessForTest() async {
     if (!kDebugMode || _paymentResult == null) return;
     final order = _mapOf(_paymentResult!['order']);
     final payment = _mapOf(_paymentResult!['payment']);
     final action = _mapOf(payment['action']);
+    final orderNo = (order['order_no'] ?? '').toString();
+    final accountId = (order['account_id'] ?? _accountIdController.text).toString();
     setState(() {
       _paymentResult = {
         ...?_paymentResult,
@@ -3287,6 +3298,116 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
         '测试模式：已在本地模拟付款成功，未向服务器确认，也未真实开通 VIP。',
         'Test mode: payment was simulated locally. The server was not notified and no VIP was activated.',
       );
+    });
+    if (_orderType == 'registration') {
+      await _showRegistrationSuccessDialog(accountId, orderNo);
+    }
+  }
+
+  // 注册订单付款成功后展示账号信息；同一订单只弹出一次。
+  Future<void> _showRegistrationSuccessDialog(
+    String accountId,
+    String orderNo,
+  ) async {
+    if (accountId.trim().isEmpty ||
+        (orderNo.isNotEmpty && _successDialogOrderNo == orderNo)) {
+      return;
+    }
+    if (orderNo.isNotEmpty) _successDialogOrderNo = orderNo;
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        final colors = Theme.of(dialogContext).colorScheme;
+        return AlertDialog(
+          icon: Icon(
+            Icons.check_circle_rounded,
+            color: colors.primary,
+            size: 48,
+          ),
+          title: Text(_t('付款成功，账号已创建', 'Payment successful')),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                _t('请保存好你的会员 ID', 'Please save your Member ID'),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 16,
+                ),
+                decoration: BoxDecoration(
+                  color: colors.primaryContainer,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: SelectableText(
+                        accountId,
+                        textAlign: TextAlign.center,
+                        style: Theme.of(dialogContext).textTheme.headlineMedium?.copyWith(
+                              color: colors.onPrimaryContainer,
+                              fontWeight: FontWeight.bold,
+                              letterSpacing: 1.5,
+                            ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: _t('复制会员 ID', 'Copy Member ID'),
+                      onPressed: () async {
+                        await Clipboard.setData(ClipboardData(text: accountId));
+                        if (dialogContext.mounted) {
+                          ScaffoldMessenger.of(dialogContext).showSnackBar(
+                            SnackBar(content: Text(_t('会员 ID 已复制', 'Member ID copied'))),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.copy_rounded),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                _t(
+                  '以后请使用「会员 ID + 注册时设置的密码」登录。建议截图保存此 ID，并妥善保管注册密码。截图中不会显示密码。',
+                  'Use your Member ID and the password you created during registration to log in next time. You can take a screenshot to save this ID. Keep your password safe; it is not shown here.',
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: Text(_t('确定', 'OK')),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (!mounted) return;
+    setState(() {
+      _showRegister = false;
+      _identifierController.text = accountId;
+      _loginPasswordController.clear();
+      _error = '';
+      _notice = _loggedIn
+          ? _t(
+              '新账号已创建。请先退出当前账号，再使用上方会员 ID 和注册密码登录。',
+              'Your new account is ready. Sign out of the current account, then log in with the Member ID above and your registration password.',
+            )
+          : _t(
+              '已切换到登录界面，请使用会员 ID 和注册时设置的密码登录。',
+              'Login is ready. Use your Member ID and registration password.',
+            );
     });
   }
 
@@ -3414,7 +3535,6 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
             child: ListView(
               padding: const EdgeInsets.all(16),
               children: [
-                _messageArea(),
                 if (_loggedIn) _buildProfileCard() else _buildAuthCard(),
                 if (_loggedIn) _buildPurchaseCard(),
                 if (_loggedIn) ...[
@@ -3428,6 +3548,23 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
           ),
         ),
       ),
+      bottomNavigationBar: (_error.isNotEmpty || _notice.isNotEmpty)
+          ? SafeArea(
+              child: Material(
+                elevation: 8,
+                color: Theme.of(context).scaffoldBackgroundColor,
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 720),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                      child: _messageArea(),
+                    ),
+                  ),
+                ),
+              ),
+            )
+          : null,
     );
   }
 }

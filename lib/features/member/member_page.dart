@@ -2249,9 +2249,18 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
     final password = _loginPasswordController.text;
     if (identifier.isEmpty || password.isEmpty) {
       setState(() {
-        _error = _t('请输入邮箱/会员 ID 和密码。', 'Enter your email/member ID and password.');
+        _error = '';
         _notice = '';
       });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(_t(
+            '请输入邮箱/会员 ID 和密码。',
+            'Enter your email/member ID and password.',
+          )),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
       return;
     }
 
@@ -2297,16 +2306,31 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
         emailParts[1].startsWith('.') ||
         emailParts[1].endsWith('.')) {
       setState(() {
-        _error = _t('请输入有效的邮箱地址。', 'Enter a valid email address.');
+        _error = '';
         _notice = '';
       });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(_t('请输入有效的邮箱地址。', 'Enter a valid email address.')),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
       return;
     }
     if (password.length < 8 || password.length > 128) {
       setState(() {
-        _error = _t('密码长度必须为 8 至 128 位。', 'Password must be 8–128 characters long.');
+        _error = '';
         _notice = '';
       });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(_t(
+            '密码长度必须为 8 至 128 位。',
+            'Password must be 8–128 characters long.',
+          )),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
       return;
     }
 

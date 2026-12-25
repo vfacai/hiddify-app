@@ -15,6 +15,7 @@ import 'package:hiddify/hiddifycore/hiddify_core_service_provider.dart';
 
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:dio/dio.dart' show ResponseType;
@@ -52,7 +53,10 @@ class MemberPage {
 static String autoProfilesUrl = '';
 static String manualProfileUrl = '';
 static String manualPaidProfilesUrl = '';
-static String user_api = '';
+static String user_api = 'https://member-system.a1dm2in2.workers.dev';
+
+// 注册模式：A = 普通注册；B = 购买并注册。只需修改这里切换模式。
+static const String registrationMode = 'A';
 
 
   // 远程配置控制个人中心入口；没有配置项时默认隐藏。
@@ -985,16 +989,2787 @@ class MemberCenterHomeEntry extends ConsumerWidget {
   }
 }
 
-// 个人中心独立页面；后续会员登录、注册、VIP、邀请等功能继续集中放在本文件。
-class MemberCenterPage extends ConsumerWidget {
+// 个人中心页面。会员 API、登录态及 UI 统一放在本文件，避免拆散现有代码。
+class MemberCenterPage extends ConsumerStatefulWidget {
   const MemberCenterPage({super.key});
 
   @override
+  ConsumerState<MemberCenterPage> createState() => _MemberCenterPageState();
+}
+
+class _MemberCenterPageState extends ConsumerState<MemberCenterPage> {
+  final _identifierController = TextEditingController();
+  final _passwordController = TextEditingController();
+  final _emailController = TextEditingController();
+  final _accountIdController = TextEditingController();
+  final _confirmPasswordController = TextEditingController();
+  final _redeemController = TextEditingController();
+
+  bool _loading = true;
+  bool _busy = false;
+  bool _registering = false;
+  bool _loggedIn = false;
+  bool _showPurchase = false;
+  String? _error;
+  Map<String, dynamic>? _user;
+  Map<String, dynamic>? _vip;
+  List<Map<String, dynamic>> _packages = [];
+  List<Map<String, dynamic>> _methods = [];
+  List<Map<String, dynamic>> _orders = [];
+  String? _packageId;
+  String? _methodCode;
+  String? _currencyCode;
+  Map<String, dynamic>? _paymentResult;
+
+  bool get _isChinese =>
+      ref.read(localePreferencesProvider).name.startsWith('zh');
+
+  @override
+  void initState() {
+    super.initState();
+    _restoreSession();
+  }
+
+  @override
+  void dispose() {
+    _identifierController.dispose();
+    _passwordController.dispose();
+    _emailController.dispose();
+    _accountIdController.dispose();
+    _confirmPasswordController.dispose();
+    _redeemController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _restoreSession() async {
+    final prefs = await SharedPreferences.getInstance();
+    final cookie = prefs.getString('member_session_cookie');
+    if (cookie != null && cookie.isNotEmpty) {
+      await _loadAccount();
+    } else if (mounted) {
+      setState(() => _loading = false);
+    }
+  }
+
+  Future<Map<String, dynamic>> _request(
+    String path, {
+    String method = 'GET',
+    Map<String, dynamic>? body,
+    bool authenticated = true,
+  }) async {
+    final base = MemberPage.user_api.trim().replaceFirst(RegExp(r'/+
+
+// 路由和导航栏监听这个 Provider，远程配置更新后自动刷新入口。
+final memberCenterVisibilityProvider = StreamProvider<bool>(
+  (ref) => MemberPage.memberCenterVisibilityStream,
+);
+
+// ============================================================
+// 启动拦截界面
+// ============================================================
+
+class MemberStartupGate extends ConsumerStatefulWidget {
+  const MemberStartupGate({required this.child, super.key});
+
+  final Widget child;
+
+  @override
+  ConsumerState<MemberStartupGate> createState() => _MemberStartupGateState();
+}
+
+class _MemberStartupGateState extends ConsumerState<MemberStartupGate> {
+  // 首先静默检查本地缓存，避免有效缓存用户看到初始化遮罩闪烁。
+  bool _checkingCache = true;
+  bool _initialized = false;
+  bool _initializationFailed = false;
+  bool _isChinese = true;
+
+  @override
+  void initState() {
+    super.initState();
+
+    // 在第一次 build 之前读取语言，避免英文用户先看到中文。
+    _isChinese = ref.read(localePreferencesProvider).name.startsWith('zh');
+
+    // 等首帧绘制后再请求远程配置，确保用户能看到初始化动画。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _initialize();
+    });
+  }
+
+  Future<void> _initialize() async {
+    // 先检查本地 config.txt。
+    final cachedConfig = await MemberPage.readConfigCache();
+
+    if (!mounted) return;
+
+    if (cachedConfig != null) {
+      // 本地存在缓存时先解析；无论是否过期，都不显示初始化遮罩。
+      MemberPage.parseRemoteConfig(cachedConfig.content);
+
+      if (cachedConfig.isFresh) {
+        debugPrint('本地 config.txt 未过期，直接使用缓存。');
+        setState(() {
+          _checkingCache = false;
+          _initialized = true;
+        });
+        //await MemberPage.autoDeleteMatchingSubscriptions(ref); //自动删除配置
+        return;
+      }
+
+      await MemberPage.autoDeleteMatchingSubscriptions(ref); //自动删除配置
+      // 缓存已过期：先正常进入首页，再在后台更新配置。
+      debugPrint('本地 config.txt 已超过有效期，后台更新配置。');
+      setState(() {
+        _checkingCache = false;
+        _initialized = true;
+      });
+
+      try {
+        await MemberPage.fetchRemoteConfig();
+      } catch (error, stackTrace) {
+        debugPrint('后台更新远程配置失败：$error\n$stackTrace');
+      }
+      return;
+    }
+
+    // 只有确认本地没有 config.txt，才结束静默检查并显示初始化遮罩。
+    setState(() {
+      _checkingCache = false;
+    });
+
+    // 本地没有 config.txt，才显示初始化遮罩并请求远程配置。
+    var success = false;
+
+    try {
+      success = await MemberPage.fetchRemoteConfig();
+    } catch (error, stackTrace) {
+      debugPrint('会员初始化失败：$error\n$stackTrace');
+    }
+
+    if (!mounted) return;
+
+    // 首次获取失败：显示失败提示两秒后进入首页。
+    if (!success) {
+      setState(() {
+        _initializationFailed = true;
+      });
+
+      await Future.delayed(const Duration(seconds: 2));
+    }
+
+    if (!mounted) return;
+
+    setState(() {
+      _initialized = true;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // 静默检查本地缓存期间，以及初始化完成后，都只显示原版首页。
+    if (_checkingCache || _initialized) {
+      return widget.child;
+    }
+
+    final message = _initializationFailed
+        ? (_isChinese ? '初始化失败' : 'Initialization failed')
+        : (_isChinese ? '正在初始化……' : 'Initializing...');
+
+    // Directionality 为 Stack 提供布局方向。
+    // 启动包装层位于原版 App 外部，因此这里需要显式提供方向。
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          // 原版 Hiddify 页面始终显示在底下
+          widget.child,
+
+          // 半透明初始化遮罩层
+          Positioned.fill(
+            child: AbsorbPointer(
+              // 初始化期间阻止用户操作底下的首页
+              child: Material(
+                color: Colors.black54,
+                child: Center(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 32,
+                      vertical: 28,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        // 初始化中显示转圈；失败时隐藏转圈
+                        if (!_initializationFailed) ...[
+                          const SizedBox(
+                            width: 34,
+                            height: 34,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 3,
+                              valueColor: AlwaysStoppedAnimation<Color>(
+                                Colors.blue,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 20),
+                        ],
+
+                        // 初始化状态文字
+                        Text(
+                          message,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Colors.black87,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+
+// ============================================================
+// VPN 连接计时器
+// 放在会员模块中集中维护，首页只负责调用这个组件。
+// VPN 连接成功后开始计时；断开后停止并清零。
+// ============================================================
+
+class ConnectionDuration extends HookConsumerWidget {
+  const ConnectionDuration({super.key});
+
+  @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // 只在连接状态为 Connected 时开始计时。
+    final connected = ref.watch(
+      connectionNotifierProvider.select((state) => state.value is Connected),
+    );
+
+    // 保存连接开始时间和当前时间。
+    final startedAt = useState<DateTime?>(null);
+    final currentTime = useState(DateTime.now());
+
+    // 连接状态改变时，启动或清理每秒更新的计时器。
+    useEffect(() {
+      if (!connected) {
+        startedAt.value = null;
+        currentTime.value = DateTime.now();
+        return null;
+      }
+
+      // VPN 已连接，记录开始时间。
+      final start = DateTime.now();
+      startedAt.value = start;
+      currentTime.value = start;
+
+      // 每秒刷新一次当前时间，让页面显示实时连接时长。
+      final timer = Timer.periodic(const Duration(seconds: 1), (_) {
+        currentTime.value = DateTime.now();
+      });
+
+      // 断开连接或组件销毁时，取消定时器。
+      return timer.cancel;
+    }, [connected]);
+
+    // 未连接时隐藏计时器。
+    if (!connected || startedAt.value == null) {
+      return const SizedBox.shrink();
+    }
+
+    // 计算连接持续时间，并格式化为 HH:MM:SS。
+    final elapsed = currentTime.value.difference(startedAt.value!);
+    final hours = elapsed.inHours.toString().padLeft(2, '0');
+    final minutes = (elapsed.inMinutes % 60).toString().padLeft(2, '0');
+    final seconds = (elapsed.inSeconds % 60).toString().padLeft(2, '0');
+
+    final theme = Theme.of(context);
+
+    return SizedBox(
+      height: 28,
+      child: Center(
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.schedule_rounded,
+              size: 15,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+            const Gap(6),
+            Text(
+              '$hours:$minutes:$seconds',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+// ============================================================
+// 独立免费配置列表
+// 下载、解析、地区筛选、显示和添加全部在这里完成。
+// 不修改 Hiddify 原版 FreeProfilesNotifier。
+// ============================================================
+
+// 免费配置列表项目：同一个列表同时保存订阅和单节点。
+class _ManualProfileItem {
+  final FreeProfile? subscription;
+  final Map<String, dynamic>? singleNode;
+
+  const _ManualProfileItem.subscription(this.subscription)
+      : singleNode = null;
+
+  const _ManualProfileItem.singleNode(this.singleNode)
+      : subscription = null;
+
+  bool get isSingleNode => singleNode != null;
+}
+
+class ManualFreeProfilesSheet extends ConsumerStatefulWidget {
+  const ManualFreeProfilesSheet({super.key});
+
+  @override
+  ConsumerState<ManualFreeProfilesSheet> createState() =>
+      _ManualFreeProfilesSheetState();
+}
+
+class _ManualFreeProfilesSheetState
+    extends ConsumerState<ManualFreeProfilesSheet> {
+  // 同一个列表可保存订阅项目和单节点项目。
+  List<_ManualProfileItem> _profiles = [];
+
+  bool _loading = true;
+  String? _error;
+
+  // 缓存 SVG 图标的加载任务，避免界面重建时重复请求。
+  final Map<String, Future<Uint8List?>> _svgIconCache = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadProfiles();
+  }
+
+  // 下载并解析远程 JSON，兼容订阅和 sing-box 单节点。
+  Future<void> _loadProfiles() async {
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
+
+    try {
+      final url = MemberPage.manualPaidProfilesUrl;
+      final response = await ref
+          .read(httpClientProvider)
+          .get(url)
+          .timeout(const Duration(seconds: 45));
+
+      if (response.statusCode != 200) {
+        throw Exception('HTTP \${response.statusCode}');
+      }
+
+      // 兼容 Dio 返回 Map 或 JSON 字符串。
+      final responseData = response.data;
+      final Map<String, dynamic> json = responseData is Map
+          ? Map<String, dynamic>.from(responseData)
+          : jsonDecode(responseData.toString()) as Map<String, dynamic>;
+
+      final rawProfiles = json['profiles'];
+      if (rawProfiles is! List) {
+        throw const FormatException('配置文件缺少 profiles 数据');
+      }
+
+      final isChinese =
+          ref.read(localePreferencesProvider).name.startsWith('zh');
+      final region = ref.read(ConfigOptions.region);
+      final List<_ManualProfileItem> loadedProfiles = [];
+
+      // 按 JSON 原有顺序解析，避免订阅和单节点被分组打乱。
+      for (final rawItem in rawProfiles) {
+        if (rawItem is! Map) continue;
+        final item = Map<String, dynamic>.from(rawItem);
+
+        // 订阅项目：保留原版 FreeProfile 模型和地区筛选。
+        final sublink = item['sublink'];
+        if (sublink is String && sublink.trim().isNotEmpty) {
+          // 中文语言时，将 zh 字段映射到原版模型使用的 en 字段。
+          if (isChinese) {
+            for (final key in ['title', 'consent']) {
+              final rawValue = item[key];
+              if (rawValue is Map) {
+                final value = Map<String, dynamic>.from(rawValue);
+                final zhValue = value['zh'];
+                if (zhValue != null && zhValue.toString().isNotEmpty) {
+                  value['en'] = zhValue;
+                }
+                item[key] = value;
+              }
+            }
+
+            final rawTags = item['tags'];
+            if (rawTags is Map) {
+              final tags = Map<String, dynamic>.from(rawTags);
+              final zhTags = tags['zh'];
+              if (zhTags is List && zhTags.isNotEmpty) {
+                tags['en'] = zhTags;
+              }
+              item['tags'] = tags;
+            }
+          }
+
+          final profile = FreeProfile.fromJson(item);
+          if (profile.region.contains(region.name) ||
+              profile.region.isEmpty) {
+            loadedProfiles.add(
+              _ManualProfileItem.subscription(profile),
+            );
+          }
+          continue;
+        }
+
+        // 单节点项目：直接保留完整 sing-box JSON 对象。
+        final rawOutbounds = item['outbounds'];
+        if (rawOutbounds is List && rawOutbounds.isNotEmpty) {
+          final hasTag = rawOutbounds.any(
+            (outbound) =>
+                outbound is Map &&
+                outbound['tag'] != null &&
+                outbound['tag'].toString().trim().isNotEmpty,
+          );
+
+          if (hasTag) {
+            loadedProfiles.add(
+              _ManualProfileItem.singleNode(item),
+            );
+          }
+        }
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _profiles = loadedProfiles;
+        _loading = false;
+        if (loadedProfiles.isEmpty) {
+          _error = isChinese
+              ? '当前地区没有可用的付费配置'
+              : 'No paid profiles available in your region.';
+        }
+      });
+    } catch (error, stackTrace) {
+      debugPrint('获取付费配置列表失败：$error\n$stackTrace');
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = '获取配置失败【Failed to get configuration】';
+      });
+    }
+  }
+
+  // 从标题/tag 中提取远程图片地址，并移除链接后留下可显示的名称。
+  // 支持 SVG、PNG、JPG、JPEG、WebP；ICO 暂不处理。
+  ({String name, String? iconUrl}) _parseIconTitle(String rawTitle) {
+    final markdownLink = RegExp(
+      r'\[([^\]]*)\]\((https?:\/\/[^)]+)\)',
+      caseSensitive: false,
+    );
+    final urlPattern = RegExp(
+      r'https?:\/\/[^\s\])]+?\.(?:svg|png|jpe?g|webp)(?:\?[^\s\])}]*)?(?:#[^\s\])}]*)?',
+      caseSensitive: false,
+    );
+
+    String? iconUrl;
+    final markdownMatch = markdownLink.firstMatch(rawTitle);
+    if (markdownMatch != null) {
+      final candidate = markdownMatch.group(2)!;
+      if (urlPattern.hasMatch(candidate)) {
+        iconUrl = urlPattern.firstMatch(candidate)!.group(0);
+      }
+    }
+    iconUrl ??= urlPattern.firstMatch(rawTitle)?.group(0);
+
+    var name = rawTitle.replaceAll(markdownLink, ' ');
+    if (iconUrl != null) {
+      name = name.replaceAll(iconUrl, ' ');
+    }
+    name = name.replaceAll(RegExp(r'\s+'), ' ').trim();
+    name = name.replaceAll(RegExp(r'^[|·,，、\-]+|[|·,，、\-]+$'), '').trim();
+
+    return (name: name.isEmpty ? 'Profile' : name, iconUrl: iconUrl);
+  }
+
+  // 下载 SVG 图标数据；网络请求失败时返回 null。
+  Future<Uint8List?> _loadSvgIcon(String url) {
+    return _svgIconCache.putIfAbsent(url, () async {
+      try {
+        final response = await ref.read(httpClientProvider).get<List<int>>(
+              url,
+              responseType: ResponseType.bytes,
+            );
+        final data = response.data;
+        if (response.statusCode == 200 && data != null && data.isNotEmpty) {
+          return Uint8List.fromList(data);
+        }
+      } catch (error) {
+        debugPrint('加载 SVG 图标失败：$url，$error');
+      }
+      return null;
+    });
+  }
+
+  // 加载远程图片，失败时回退到对应默认图标。
+  Widget _buildRemoteIcon(String? iconUrl, IconData fallback) {
+    const size = 34.0;
+    if (iconUrl == null) return Icon(fallback, size: size);
+
+    final extension = Uri.tryParse(iconUrl)?.path.toLowerCase().split('.').last ?? '';
+    if (extension == 'svg') {
+      return FutureBuilder<Uint8List?>(
+        future: _loadSvgIcon(iconUrl),
+        builder: (context, snapshot) {
+          final bytes = snapshot.data;
+          if (snapshot.connectionState != ConnectionState.done ||
+              bytes == null ||
+              bytes.isEmpty) {
+            return Icon(fallback, size: size);
+          }
+          return SvgPicture.memory(
+            bytes,
+            width: size,
+            height: size,
+            fit: BoxFit.contain,
+          );
+        },
+      );
+    }
+
+    return Image.network(
+      iconUrl,
+      width: size,
+      height: size,
+      fit: BoxFit.contain,
+      errorBuilder: (_, __, ___) => Icon(fallback, size: size),
+    );
+  }
+
+  // 未开通 VIP 时显示提示，不执行配置添加。
+  Future<void> _showVipRequiredMessage() async {
+    final isChinese =
+        ref.read(localePreferencesProvider).name.startsWith('zh');
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(isChinese ? 'VIP 会员专属' : 'VIP Members Only'),
+        content: Text(
+          isChinese
+              ? '该配置仅限 VIP 会员使用，请开通 VIP 后再添加。'
+              : 'This profile is available to VIP members only. Please become a VIP member to use it.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(isChinese ? '知道了' : 'OK'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // 统一处理付费配置点击：非 VIP 只提示，VIP 才执行原添加流程。
+  void _handlePaidProfileTap(Future<void> Function() addProfile) {
+    if (!MemberPage.isVip) {
+      _showVipRequiredMessage();
+      return;
+    }
+    addProfile();
+  }
+
+  // 订阅卡片沿用原 FreeBtn 的样式和点击逻辑，并增加远程图标。
+  Widget _buildSubscriptionCard(FreeProfile profile) {
+    final locale = ref.watch(localePreferencesProvider);
+    final isFa = locale.name == AppLocale.fa.name;
+    final title = isFa ? profile.title.fa : profile.title.en;
+    final tags = isFa ? profile.tags.fa : profile.tags.en;
+    final parsedTitle = _parseIconTitle(title);
+    final theme = Theme.of(context);
+
+    return Material(
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        onTap: () => _handlePaidProfileTap(
+          () => _addSubscriptionProfile(profile),
+        ),
+        borderRadius: BorderRadius.circular(18),
+        child: Container(
+          height: 72,
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: theme.colorScheme.outlineVariant),
+          ),
+          child: Row(
+            children: [
+              _buildRemoteIcon(parsedTitle.iconUrl, Icons.cloud_outlined),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      parsedTitle.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        color: theme.colorScheme.onSurface,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      tags.join(' · '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (profile.neededFeatures != null)
+                Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (profile.neededFeatures!.contains('warp_over_proxies'))
+                      Icon(Icons.add_moderator, size: 13, color: theme.colorScheme.primary),
+                    if (profile.neededFeatures!.contains('psiphon_over_proxies'))
+                      Icon(Icons.add_moderator, size: 13, color: theme.colorScheme.primary),
+                    if (profile.neededFeatures!.contains('fragment'))
+                      Icon(Icons.content_cut, size: 13, color: theme.colorScheme.primary),
+                  ],
+                ),
+              // 未开通 VIP 时，在卡片右侧显示锁图标。
+              if (!MemberPage.isVip)
+                Padding(
+                  padding: const EdgeInsets.only(left: 8),
+                  child: Icon(
+                    Icons.lock_outline,
+                    size: 20,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // 获取单节点显示名称：提取图标链接后，只返回可见名称。
+  String _singleNodeName(Map<String, dynamic> node) {
+    final outbounds = node['outbounds'];
+    if (outbounds is List) {
+      for (final outbound in outbounds) {
+        if (outbound is Map) {
+          final tag = outbound['tag']?.toString().trim() ?? '';
+          if (tag.isNotEmpty) return _parseIconTitle(tag).name;
+        }
+      }
+    }
+    return 'Single Node';
+  }
+
+  // 获取单节点 tag 中的图标链接。
+  String? _singleNodeIconUrl(Map<String, dynamic> node) {
+    final outbounds = node['outbounds'];
+    if (outbounds is List) {
+      for (final outbound in outbounds) {
+        if (outbound is Map) {
+          final tag = outbound['tag']?.toString().trim() ?? '';
+          if (tag.isNotEmpty) return _parseIconTitle(tag).iconUrl;
+        }
+      }
+    }
+    return null;
+  }
+
+  // 添加订阅：继续使用 Hiddify 原版 addManual 流程。
+  Future<void> _addSubscriptionProfile(FreeProfile profile) async {
+    final locale = ref.read(localePreferencesProvider);
+    final isFa = locale.name == AppLocale.fa.name;
+    final isZh = locale.name.toLowerCase().contains('zh');
+    final title = _parseIconTitle(profile.title.en).name;
+    final consent = isFa ? profile.consent.fa : profile.consent.en;
+
+    // 保留原有确认弹窗。
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: Text(title),
+          content: SingleChildScrollView(child: Text(consent)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(isFa ? 'لغو' : (isZh ? '取消' : 'Cancel')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(isFa ? 'تأیید' : (isZh ? '确认' : 'Confirm')),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed != true || !mounted) return;
+    final isChinese = ref.read(localePreferencesProvider).name.startsWith('zh');
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => AlertDialog(
+        insetPadding: EdgeInsets.zero,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        content: Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            const SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(strokeWidth: 2.5),
+            ),
+            const SizedBox(width: 14),
+            Text(isChinese ? '正在添加……' : 'Adding...'),
+          ],
+        ),
+      ),
+    );
+
+
+
+    try {
+      final neededFeatures = profile.neededFeatures;
+      // 保留原有更新间隔及 Psiphon/WARP/Fragment 设置。
+      final userOverride = UserOverride(
+        name: title,
+        updateInterval: 12,
+        extraSecurity:
+            neededFeatures?.contains('psiphon_over_proxies') == true
+                ? 'psiphon'
+                : neededFeatures?.contains('warp_over_proxies') == true
+                    ? 'warp'
+                    : null,
+        enableFragment: neededFeatures?.contains('fragment'),
+      );
+
+      await ref.read(addProfileNotifierProvider.notifier).addManual(
+            url: profile.sublink,
+            userOverride: userOverride,
+          );
+    } catch (error, stackTrace) {
+      debugPrint('添加免费订阅失败：$error\n$stackTrace');
+    } finally {
+      if (mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+      }
+    }
+
+  }
+
+  // 添加单节点：通过原版 addConfig 保存为本地配置，并使用 tag 作为名称。
+  Future<void> _addSingleNode(Map<String, dynamic> node) async {
+    final isChinese =
+        ref.read(localePreferencesProvider).name.startsWith('zh');
+    final name = _singleNodeName(node);
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: Text(name),
+          content: Text(
+            isChinese
+                ? '确定添加这个单节点配置吗？'
+                : 'Do you want to add this single-node profile?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(isChinese ? '取消' : 'Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(isChinese ? '确认' : 'Confirm'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed != true || !mounted) return;
+    /*
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(isChinese ? '正在添加……' : 'Adding...'),
+      ),
+    );
+    */
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => AlertDialog(
+        insetPadding: EdgeInsets.zero,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        content: Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            const SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(strokeWidth: 2.5),
+            ),
+            const SizedBox(width: 14),
+            Text(isChinese ? '正在添加……' : 'Adding...'),
+          ],
+        ),
+      ),
+    );
+
+
+    try {
+      await ref.read(addProfileNotifierProvider.notifier).addConfig(
+            jsonEncode(node),
+            name: name,
+          );
+    } catch (error, stackTrace) {
+      debugPrint('添加单节点失败：$error\n$stackTrace');
+    } finally {
+      if (mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+      }
+    }    
+  }
+
+  // 列表界面。
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isChinese =
+        ref.watch(localePreferencesProvider).name.startsWith('zh');
+
+    return FractionallySizedBox(
+      heightFactor: 0.82,
+      child: Container(
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surface,
+          borderRadius: const BorderRadius.vertical(
+            top: Radius.circular(22),
+          ),
+        ),
+        child: Column(
+          children: [
+            // 顶部标题栏。
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 12, 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      isChinese ? '付费配置' : 'Paid Profiles',
+                      style: theme.textTheme.titleLarge,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: isChinese ? '刷新' : 'Refresh',
+                    onPressed: _loading ? null : _loadProfiles,
+                    icon: const Icon(Icons.refresh),
+                  ),
+                  IconButton(
+                    tooltip: isChinese ? '关闭' : 'Close',
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+            ),
+            Divider(
+              height: 1,
+              color: theme.colorScheme.outlineVariant,
+            ),
+
+            // 加载状态。
+            if (_loading)
+              const Expanded(
+                child: Center(child: CircularProgressIndicator()),
+              )
+
+            // 错误状态。
+            else if (_error != null)
+              Expanded(
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.cloud_off_outlined, size: 42),
+                        const SizedBox(height: 12),
+                        Text(_error!, textAlign: TextAlign.center),
+                        const SizedBox(height: 16),
+                        FilledButton.icon(
+                          onPressed: _loadProfiles,
+                          icon: const Icon(Icons.refresh),
+                          label: Text(isChinese ? '重新加载' : 'Retry'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              )
+
+            // 订阅和单节点混合列表。
+            else
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final crossAxisCount =
+                        constraints.maxWidth < 560 ? 1 : 2;
+
+                    return GridView.builder(
+                      padding: const EdgeInsets.all(16),
+                      itemCount: _profiles.length,
+                      gridDelegate:
+                          SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: crossAxisCount,
+                        mainAxisSpacing: 8,
+                        crossAxisSpacing: 8,
+                        mainAxisExtent: 72,
+                      ),
+                      itemBuilder: (context, index) {
+                        final item = _profiles[index];
+
+                        // 订阅项目使用自定义卡片，支持标题中的远程图标。
+                        if (item.subscription != null) {
+                          return _buildSubscriptionCard(item.subscription!);
+                        }
+
+                        // 单节点显示 tag 名称，点击后走 addConfig。
+                        final node = item.singleNode!;
+                        return Card(
+                          margin: EdgeInsets.zero,
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: () => _handlePaidProfileTap(
+                              () => _addSingleNode(node),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              child: Row(
+                                children: [
+                                  _buildRemoteIcon(
+                                    _singleNodeIconUrl(node),
+                                    Icons.hub_outlined,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          _singleNodeName(node),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: theme.textTheme.bodyMedium,
+                                        ),
+                                        Text(
+                                          isChinese ? '单节点' : 'Single node',
+                                          style: theme.textTheme.bodySmall
+                                              ?.copyWith(
+                                            color: theme.colorScheme
+                                                .onSurfaceVariant,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  // 未开通 VIP 时，在卡片右侧显示锁图标。
+                                  if (!MemberPage.isVip)
+                                    Padding(
+                                      padding: const EdgeInsets.only(left: 8),
+                                      child: Icon(
+                                        Icons.lock_outline,
+                                        size: 20,
+                                        color: theme.colorScheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    );
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+
+
+
+), '');
+    if (base.isEmpty) throw Exception(_isChinese ? '请先设置 user_api' : 'Please configure user_api');
+
+    final prefs = await SharedPreferences.getInstance();
+    final cookie = authenticated ? prefs.getString('member_session_cookie') : null;
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
+
+    try {
+      final request = await client.openUrl(method, Uri.parse('$base$path'))
+          .timeout(const Duration(seconds: 12));
+      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      if (body != null) {
+        request.headers.contentType = ContentType.json;
+        request.write(jsonEncode(body));
+      }
+      if (cookie != null && cookie.isNotEmpty) {
+        request.headers.set(HttpHeaders.cookieHeader, cookie);
+      }
+
+      final response = await request.close().timeout(const Duration(seconds: 20));
+      final responseText = await response
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .join();
+      final setCookies = response.headers[HttpHeaders.setCookieHeader];
+      if (setCookies != null && setCookies.isNotEmpty) {
+        final sessionCookie = setCookies
+            .firstWhere(
+              (value) => value.startsWith('member_session='),
+              orElse: () => '',
+            )
+            .split(';')
+            .first;
+        if (sessionCookie.isNotEmpty) {
+          await prefs.setString('member_session_cookie', sessionCookie);
+        }
+      }
+
+      Map<String, dynamic> data;
+      try {
+        final decoded = jsonDecode(responseText);
+        data = decoded is Map<String, dynamic>
+            ? decoded
+            : <String, dynamic>{'data': decoded};
+      } catch (_) {
+        data = <String, dynamic>{
+          'success': false,
+          'message': responseText.isEmpty
+              ? 'HTTP ${response.statusCode}'
+              : responseText,
+        };
+      }
+      if (response.statusCode < 200 || response.statusCode >= 300 ||
+          data['success'] == false) {
+        final message = [
+          data['message']?.toString(),
+          data['detail']?.toString(),
+        ].where((value) => value != null && value.trim().isNotEmpty).join('\n');
+        throw Exception(message.isEmpty
+            ? 'HTTP ${response.statusCode}'
+            : message);
+      }
+      return data;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<void> _loadAccount() async {
+    if (mounted) setState(() => _loading = true);
+    try {
+      // 只在恢复登录态或登录成功时加载一次；不在每次 build 中请求。
+      final results = await Future.wait([
+        _request('/api/me'),
+        _request('/api/vip/me'),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _user = Map<String, dynamic>.from(results[0]['user'] as Map? ?? {});
+        _vip = Map<String, dynamic>.from(results[1]['vip'] as Map? ?? {});
+        _loggedIn = true;
+        _loading = false;
+        _error = null;
+      });
+    } catch (error) {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('member_session_cookie');
+      if (!mounted) return;
+      setState(() {
+        _loggedIn = false;
+        _user = null;
+        _vip = null;
+        _loading = false;
+        _error = error.toString().replaceFirst('Exception: ', '');
+      });
+    }
+  }
+
+  Future<void> _login() async {
+    final identifier = _identifierController.text.trim();
+    final password = _passwordController.text;
+    if (identifier.isEmpty || password.isEmpty) {
+      _toast(_isChinese ? '请输入账号和密码' : 'Enter your account and password');
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await _request(
+        '/api/login',
+        method: 'POST',
+        authenticated: false,
+        body: {'identifier': identifier, 'password': password},
+      );
+      await _loadAccount();
+    } catch (error) {
+      _toast(error.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _registerA() async {
+    final email = _emailController.text.trim();
+    final password = _passwordController.text;
+    if (email.isEmpty || password.length < 8 ||
+        password != _confirmPasswordController.text) {
+      _toast(_isChinese ? '请检查邮箱和密码（密码至少 8 位且两次一致）' : 'Check your email and password (at least 8 characters; both must match)');
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await _request(
+        '/api/register',
+        method: 'POST',
+        authenticated: false,
+        body: {
+          'email': email,
+          'password': password,
+          'registration_mode': 'email',
+        },
+      );
+      await _loadAccount();
+      _toast(_isChinese ? '注册成功' : 'Registration successful');
+    } catch (error) {
+      _toast(error.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _loadPurchaseOptions({bool refresh = false}) async {
+    if (_packages.isNotEmpty && _methods.isNotEmpty && !refresh) return;
+    setState(() => _busy = true);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      Future<Map<String, dynamic>?> readCache(String key) async {
+        if (refresh) return null;
+        final raw = prefs.getString('member_cache_$key');
+        final time = prefs.getInt('member_cache_${key}_time') ?? 0;
+        if (raw == null ||
+            DateTime.now().millisecondsSinceEpoch - time >
+                const Duration(hours: 1).inMilliseconds) {
+          return null;
+        }
+        try {
+          return Map<String, dynamic>.from(jsonDecode(raw) as Map);
+        } catch (_) {
+          return null;
+        }
+      }
+
+      final cachedPackages = await readCache('packages');
+      final cachedMethods = await readCache('methods');
+      final results = await Future.wait([
+        cachedPackages == null
+            ? _request('/api/purchase/packages', authenticated: false)
+            : Future.value(cachedPackages),
+        cachedMethods == null
+            ? _request('/api/payment/methods', authenticated: false)
+            : Future.value(cachedMethods),
+      ]);
+
+      if (cachedPackages == null) {
+        await prefs.setString('member_cache_packages', jsonEncode(results[0]));
+        await prefs.setInt('member_cache_packages_time', DateTime.now().millisecondsSinceEpoch);
+      }
+      if (cachedMethods == null) {
+        await prefs.setString('member_cache_methods', jsonEncode(results[1]));
+        await prefs.setInt('member_cache_methods_time', DateTime.now().millisecondsSinceEpoch);
+      }
+
+      final packages = (results[0]['packages'] as List? ?? [])
+          .whereType<Map>()
+          .map((item) => Map<String, dynamic>.from(item))
+          .toList();
+      final methods = (results[1]['methods'] as List? ?? [])
+          .whereType<Map>()
+          .map((item) => Map<String, dynamic>.from(item))
+          .toList();
+
+      if (!mounted) return;
+      setState(() {
+        _packages = packages;
+        _methods = methods;
+        _packageId ??= packages.isNotEmpty ? packages.first['id']?.toString() : null;
+        _methodCode ??= methods.isNotEmpty ? methods.first['code']?.toString() : null;
+        _currencyCode ??= _currenciesForSelectedMethod().isNotEmpty
+            ? _currenciesForSelectedMethod().first['code']?.toString()
+            : null;
+      });
+    } catch (error) {
+      _toast(error.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  List<Map<String, dynamic>> _currenciesForSelectedMethod() {
+    final method = _methods.where((item) => item['code']?.toString() == _methodCode).firstOrNull;
+    return (method?['currencies'] as List? ?? [])
+        .whereType<Map>()
+        .map((item) => Map<String, dynamic>.from(item))
+        .toList();
+  }
+
+  Future<void> _createPayment({required bool registration}) async {
+    if (_packageId == null || _methodCode == null || _currencyCode == null) {
+      _toast(_isChinese ? '请先选择套餐和支付方式' : 'Select a package and payment method');
+      return;
+    }
+    final body = <String, dynamic>{
+      'order_type': registration ? 'registration' : 'member',
+      'package_id': _packageId,
+      'method_code': _methodCode,
+      'currency_code': _currencyCode,
+    };
+    if (registration) {
+      final accountId = _accountIdController.text.trim();
+      final password = _passwordController.text;
+      final email = _emailController.text.trim();
+      if (!RegExp(r'^\d{8}
+
+// 路由和导航栏监听这个 Provider，远程配置更新后自动刷新入口。
+final memberCenterVisibilityProvider = StreamProvider<bool>(
+  (ref) => MemberPage.memberCenterVisibilityStream,
+);
+
+// ============================================================
+// 启动拦截界面
+// ============================================================
+
+class MemberStartupGate extends ConsumerStatefulWidget {
+  const MemberStartupGate({required this.child, super.key});
+
+  final Widget child;
+
+  @override
+  ConsumerState<MemberStartupGate> createState() => _MemberStartupGateState();
+}
+
+class _MemberStartupGateState extends ConsumerState<MemberStartupGate> {
+  // 首先静默检查本地缓存，避免有效缓存用户看到初始化遮罩闪烁。
+  bool _checkingCache = true;
+  bool _initialized = false;
+  bool _initializationFailed = false;
+  bool _isChinese = true;
+
+  @override
+  void initState() {
+    super.initState();
+
+    // 在第一次 build 之前读取语言，避免英文用户先看到中文。
+    _isChinese = ref.read(localePreferencesProvider).name.startsWith('zh');
+
+    // 等首帧绘制后再请求远程配置，确保用户能看到初始化动画。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _initialize();
+    });
+  }
+
+  Future<void> _initialize() async {
+    // 先检查本地 config.txt。
+    final cachedConfig = await MemberPage.readConfigCache();
+
+    if (!mounted) return;
+
+    if (cachedConfig != null) {
+      // 本地存在缓存时先解析；无论是否过期，都不显示初始化遮罩。
+      MemberPage.parseRemoteConfig(cachedConfig.content);
+
+      if (cachedConfig.isFresh) {
+        debugPrint('本地 config.txt 未过期，直接使用缓存。');
+        setState(() {
+          _checkingCache = false;
+          _initialized = true;
+        });
+        //await MemberPage.autoDeleteMatchingSubscriptions(ref); //自动删除配置
+        return;
+      }
+
+      await MemberPage.autoDeleteMatchingSubscriptions(ref); //自动删除配置
+      // 缓存已过期：先正常进入首页，再在后台更新配置。
+      debugPrint('本地 config.txt 已超过有效期，后台更新配置。');
+      setState(() {
+        _checkingCache = false;
+        _initialized = true;
+      });
+
+      try {
+        await MemberPage.fetchRemoteConfig();
+      } catch (error, stackTrace) {
+        debugPrint('后台更新远程配置失败：$error\n$stackTrace');
+      }
+      return;
+    }
+
+    // 只有确认本地没有 config.txt，才结束静默检查并显示初始化遮罩。
+    setState(() {
+      _checkingCache = false;
+    });
+
+    // 本地没有 config.txt，才显示初始化遮罩并请求远程配置。
+    var success = false;
+
+    try {
+      success = await MemberPage.fetchRemoteConfig();
+    } catch (error, stackTrace) {
+      debugPrint('会员初始化失败：$error\n$stackTrace');
+    }
+
+    if (!mounted) return;
+
+    // 首次获取失败：显示失败提示两秒后进入首页。
+    if (!success) {
+      setState(() {
+        _initializationFailed = true;
+      });
+
+      await Future.delayed(const Duration(seconds: 2));
+    }
+
+    if (!mounted) return;
+
+    setState(() {
+      _initialized = true;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // 静默检查本地缓存期间，以及初始化完成后，都只显示原版首页。
+    if (_checkingCache || _initialized) {
+      return widget.child;
+    }
+
+    final message = _initializationFailed
+        ? (_isChinese ? '初始化失败' : 'Initialization failed')
+        : (_isChinese ? '正在初始化……' : 'Initializing...');
+
+    // Directionality 为 Stack 提供布局方向。
+    // 启动包装层位于原版 App 外部，因此这里需要显式提供方向。
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          // 原版 Hiddify 页面始终显示在底下
+          widget.child,
+
+          // 半透明初始化遮罩层
+          Positioned.fill(
+            child: AbsorbPointer(
+              // 初始化期间阻止用户操作底下的首页
+              child: Material(
+                color: Colors.black54,
+                child: Center(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 32,
+                      vertical: 28,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        // 初始化中显示转圈；失败时隐藏转圈
+                        if (!_initializationFailed) ...[
+                          const SizedBox(
+                            width: 34,
+                            height: 34,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 3,
+                              valueColor: AlwaysStoppedAnimation<Color>(
+                                Colors.blue,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 20),
+                        ],
+
+                        // 初始化状态文字
+                        Text(
+                          message,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Colors.black87,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+
+// ============================================================
+// VPN 连接计时器
+// 放在会员模块中集中维护，首页只负责调用这个组件。
+// VPN 连接成功后开始计时；断开后停止并清零。
+// ============================================================
+
+class ConnectionDuration extends HookConsumerWidget {
+  const ConnectionDuration({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    // 只在连接状态为 Connected 时开始计时。
+    final connected = ref.watch(
+      connectionNotifierProvider.select((state) => state.value is Connected),
+    );
+
+    // 保存连接开始时间和当前时间。
+    final startedAt = useState<DateTime?>(null);
+    final currentTime = useState(DateTime.now());
+
+    // 连接状态改变时，启动或清理每秒更新的计时器。
+    useEffect(() {
+      if (!connected) {
+        startedAt.value = null;
+        currentTime.value = DateTime.now();
+        return null;
+      }
+
+      // VPN 已连接，记录开始时间。
+      final start = DateTime.now();
+      startedAt.value = start;
+      currentTime.value = start;
+
+      // 每秒刷新一次当前时间，让页面显示实时连接时长。
+      final timer = Timer.periodic(const Duration(seconds: 1), (_) {
+        currentTime.value = DateTime.now();
+      });
+
+      // 断开连接或组件销毁时，取消定时器。
+      return timer.cancel;
+    }, [connected]);
+
+    // 未连接时隐藏计时器。
+    if (!connected || startedAt.value == null) {
+      return const SizedBox.shrink();
+    }
+
+    // 计算连接持续时间，并格式化为 HH:MM:SS。
+    final elapsed = currentTime.value.difference(startedAt.value!);
+    final hours = elapsed.inHours.toString().padLeft(2, '0');
+    final minutes = (elapsed.inMinutes % 60).toString().padLeft(2, '0');
+    final seconds = (elapsed.inSeconds % 60).toString().padLeft(2, '0');
+
+    final theme = Theme.of(context);
+
+    return SizedBox(
+      height: 28,
+      child: Center(
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.schedule_rounded,
+              size: 15,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+            const Gap(6),
+            Text(
+              '$hours:$minutes:$seconds',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+// ============================================================
+// 独立免费配置列表
+// 下载、解析、地区筛选、显示和添加全部在这里完成。
+// 不修改 Hiddify 原版 FreeProfilesNotifier。
+// ============================================================
+
+// 免费配置列表项目：同一个列表同时保存订阅和单节点。
+class _ManualProfileItem {
+  final FreeProfile? subscription;
+  final Map<String, dynamic>? singleNode;
+
+  const _ManualProfileItem.subscription(this.subscription)
+      : singleNode = null;
+
+  const _ManualProfileItem.singleNode(this.singleNode)
+      : subscription = null;
+
+  bool get isSingleNode => singleNode != null;
+}
+
+class ManualFreeProfilesSheet extends ConsumerStatefulWidget {
+  const ManualFreeProfilesSheet({super.key});
+
+  @override
+  ConsumerState<ManualFreeProfilesSheet> createState() =>
+      _ManualFreeProfilesSheetState();
+}
+
+class _ManualFreeProfilesSheetState
+    extends ConsumerState<ManualFreeProfilesSheet> {
+  // 同一个列表可保存订阅项目和单节点项目。
+  List<_ManualProfileItem> _profiles = [];
+
+  bool _loading = true;
+  String? _error;
+
+  // 缓存 SVG 图标的加载任务，避免界面重建时重复请求。
+  final Map<String, Future<Uint8List?>> _svgIconCache = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadProfiles();
+  }
+
+  // 下载并解析远程 JSON，兼容订阅和 sing-box 单节点。
+  Future<void> _loadProfiles() async {
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
+
+    try {
+      final url = MemberPage.manualPaidProfilesUrl;
+      final response = await ref
+          .read(httpClientProvider)
+          .get(url)
+          .timeout(const Duration(seconds: 45));
+
+      if (response.statusCode != 200) {
+        throw Exception('HTTP \${response.statusCode}');
+      }
+
+      // 兼容 Dio 返回 Map 或 JSON 字符串。
+      final responseData = response.data;
+      final Map<String, dynamic> json = responseData is Map
+          ? Map<String, dynamic>.from(responseData)
+          : jsonDecode(responseData.toString()) as Map<String, dynamic>;
+
+      final rawProfiles = json['profiles'];
+      if (rawProfiles is! List) {
+        throw const FormatException('配置文件缺少 profiles 数据');
+      }
+
+      final isChinese =
+          ref.read(localePreferencesProvider).name.startsWith('zh');
+      final region = ref.read(ConfigOptions.region);
+      final List<_ManualProfileItem> loadedProfiles = [];
+
+      // 按 JSON 原有顺序解析，避免订阅和单节点被分组打乱。
+      for (final rawItem in rawProfiles) {
+        if (rawItem is! Map) continue;
+        final item = Map<String, dynamic>.from(rawItem);
+
+        // 订阅项目：保留原版 FreeProfile 模型和地区筛选。
+        final sublink = item['sublink'];
+        if (sublink is String && sublink.trim().isNotEmpty) {
+          // 中文语言时，将 zh 字段映射到原版模型使用的 en 字段。
+          if (isChinese) {
+            for (final key in ['title', 'consent']) {
+              final rawValue = item[key];
+              if (rawValue is Map) {
+                final value = Map<String, dynamic>.from(rawValue);
+                final zhValue = value['zh'];
+                if (zhValue != null && zhValue.toString().isNotEmpty) {
+                  value['en'] = zhValue;
+                }
+                item[key] = value;
+              }
+            }
+
+            final rawTags = item['tags'];
+            if (rawTags is Map) {
+              final tags = Map<String, dynamic>.from(rawTags);
+              final zhTags = tags['zh'];
+              if (zhTags is List && zhTags.isNotEmpty) {
+                tags['en'] = zhTags;
+              }
+              item['tags'] = tags;
+            }
+          }
+
+          final profile = FreeProfile.fromJson(item);
+          if (profile.region.contains(region.name) ||
+              profile.region.isEmpty) {
+            loadedProfiles.add(
+              _ManualProfileItem.subscription(profile),
+            );
+          }
+          continue;
+        }
+
+        // 单节点项目：直接保留完整 sing-box JSON 对象。
+        final rawOutbounds = item['outbounds'];
+        if (rawOutbounds is List && rawOutbounds.isNotEmpty) {
+          final hasTag = rawOutbounds.any(
+            (outbound) =>
+                outbound is Map &&
+                outbound['tag'] != null &&
+                outbound['tag'].toString().trim().isNotEmpty,
+          );
+
+          if (hasTag) {
+            loadedProfiles.add(
+              _ManualProfileItem.singleNode(item),
+            );
+          }
+        }
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _profiles = loadedProfiles;
+        _loading = false;
+        if (loadedProfiles.isEmpty) {
+          _error = isChinese
+              ? '当前地区没有可用的付费配置'
+              : 'No paid profiles available in your region.';
+        }
+      });
+    } catch (error, stackTrace) {
+      debugPrint('获取付费配置列表失败：$error\n$stackTrace');
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = '获取配置失败【Failed to get configuration】';
+      });
+    }
+  }
+
+  // 从标题/tag 中提取远程图片地址，并移除链接后留下可显示的名称。
+  // 支持 SVG、PNG、JPG、JPEG、WebP；ICO 暂不处理。
+  ({String name, String? iconUrl}) _parseIconTitle(String rawTitle) {
+    final markdownLink = RegExp(
+      r'\[([^\]]*)\]\((https?:\/\/[^)]+)\)',
+      caseSensitive: false,
+    );
+    final urlPattern = RegExp(
+      r'https?:\/\/[^\s\])]+?\.(?:svg|png|jpe?g|webp)(?:\?[^\s\])}]*)?(?:#[^\s\])}]*)?',
+      caseSensitive: false,
+    );
+
+    String? iconUrl;
+    final markdownMatch = markdownLink.firstMatch(rawTitle);
+    if (markdownMatch != null) {
+      final candidate = markdownMatch.group(2)!;
+      if (urlPattern.hasMatch(candidate)) {
+        iconUrl = urlPattern.firstMatch(candidate)!.group(0);
+      }
+    }
+    iconUrl ??= urlPattern.firstMatch(rawTitle)?.group(0);
+
+    var name = rawTitle.replaceAll(markdownLink, ' ');
+    if (iconUrl != null) {
+      name = name.replaceAll(iconUrl, ' ');
+    }
+    name = name.replaceAll(RegExp(r'\s+'), ' ').trim();
+    name = name.replaceAll(RegExp(r'^[|·,，、\-]+|[|·,，、\-]+$'), '').trim();
+
+    return (name: name.isEmpty ? 'Profile' : name, iconUrl: iconUrl);
+  }
+
+  // 下载 SVG 图标数据；网络请求失败时返回 null。
+  Future<Uint8List?> _loadSvgIcon(String url) {
+    return _svgIconCache.putIfAbsent(url, () async {
+      try {
+        final response = await ref.read(httpClientProvider).get<List<int>>(
+              url,
+              responseType: ResponseType.bytes,
+            );
+        final data = response.data;
+        if (response.statusCode == 200 && data != null && data.isNotEmpty) {
+          return Uint8List.fromList(data);
+        }
+      } catch (error) {
+        debugPrint('加载 SVG 图标失败：$url，$error');
+      }
+      return null;
+    });
+  }
+
+  // 加载远程图片，失败时回退到对应默认图标。
+  Widget _buildRemoteIcon(String? iconUrl, IconData fallback) {
+    const size = 34.0;
+    if (iconUrl == null) return Icon(fallback, size: size);
+
+    final extension = Uri.tryParse(iconUrl)?.path.toLowerCase().split('.').last ?? '';
+    if (extension == 'svg') {
+      return FutureBuilder<Uint8List?>(
+        future: _loadSvgIcon(iconUrl),
+        builder: (context, snapshot) {
+          final bytes = snapshot.data;
+          if (snapshot.connectionState != ConnectionState.done ||
+              bytes == null ||
+              bytes.isEmpty) {
+            return Icon(fallback, size: size);
+          }
+          return SvgPicture.memory(
+            bytes,
+            width: size,
+            height: size,
+            fit: BoxFit.contain,
+          );
+        },
+      );
+    }
+
+    return Image.network(
+      iconUrl,
+      width: size,
+      height: size,
+      fit: BoxFit.contain,
+      errorBuilder: (_, __, ___) => Icon(fallback, size: size),
+    );
+  }
+
+  // 未开通 VIP 时显示提示，不执行配置添加。
+  Future<void> _showVipRequiredMessage() async {
+    final isChinese =
+        ref.read(localePreferencesProvider).name.startsWith('zh');
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(isChinese ? 'VIP 会员专属' : 'VIP Members Only'),
+        content: Text(
+          isChinese
+              ? '该配置仅限 VIP 会员使用，请开通 VIP 后再添加。'
+              : 'This profile is available to VIP members only. Please become a VIP member to use it.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(isChinese ? '知道了' : 'OK'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // 统一处理付费配置点击：非 VIP 只提示，VIP 才执行原添加流程。
+  void _handlePaidProfileTap(Future<void> Function() addProfile) {
+    if (!MemberPage.isVip) {
+      _showVipRequiredMessage();
+      return;
+    }
+    addProfile();
+  }
+
+  // 订阅卡片沿用原 FreeBtn 的样式和点击逻辑，并增加远程图标。
+  Widget _buildSubscriptionCard(FreeProfile profile) {
+    final locale = ref.watch(localePreferencesProvider);
+    final isFa = locale.name == AppLocale.fa.name;
+    final title = isFa ? profile.title.fa : profile.title.en;
+    final tags = isFa ? profile.tags.fa : profile.tags.en;
+    final parsedTitle = _parseIconTitle(title);
+    final theme = Theme.of(context);
+
+    return Material(
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        onTap: () => _handlePaidProfileTap(
+          () => _addSubscriptionProfile(profile),
+        ),
+        borderRadius: BorderRadius.circular(18),
+        child: Container(
+          height: 72,
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: theme.colorScheme.outlineVariant),
+          ),
+          child: Row(
+            children: [
+              _buildRemoteIcon(parsedTitle.iconUrl, Icons.cloud_outlined),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      parsedTitle.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        color: theme.colorScheme.onSurface,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      tags.join(' · '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (profile.neededFeatures != null)
+                Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (profile.neededFeatures!.contains('warp_over_proxies'))
+                      Icon(Icons.add_moderator, size: 13, color: theme.colorScheme.primary),
+                    if (profile.neededFeatures!.contains('psiphon_over_proxies'))
+                      Icon(Icons.add_moderator, size: 13, color: theme.colorScheme.primary),
+                    if (profile.neededFeatures!.contains('fragment'))
+                      Icon(Icons.content_cut, size: 13, color: theme.colorScheme.primary),
+                  ],
+                ),
+              // 未开通 VIP 时，在卡片右侧显示锁图标。
+              if (!MemberPage.isVip)
+                Padding(
+                  padding: const EdgeInsets.only(left: 8),
+                  child: Icon(
+                    Icons.lock_outline,
+                    size: 20,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // 获取单节点显示名称：提取图标链接后，只返回可见名称。
+  String _singleNodeName(Map<String, dynamic> node) {
+    final outbounds = node['outbounds'];
+    if (outbounds is List) {
+      for (final outbound in outbounds) {
+        if (outbound is Map) {
+          final tag = outbound['tag']?.toString().trim() ?? '';
+          if (tag.isNotEmpty) return _parseIconTitle(tag).name;
+        }
+      }
+    }
+    return 'Single Node';
+  }
+
+  // 获取单节点 tag 中的图标链接。
+  String? _singleNodeIconUrl(Map<String, dynamic> node) {
+    final outbounds = node['outbounds'];
+    if (outbounds is List) {
+      for (final outbound in outbounds) {
+        if (outbound is Map) {
+          final tag = outbound['tag']?.toString().trim() ?? '';
+          if (tag.isNotEmpty) return _parseIconTitle(tag).iconUrl;
+        }
+      }
+    }
+    return null;
+  }
+
+  // 添加订阅：继续使用 Hiddify 原版 addManual 流程。
+  Future<void> _addSubscriptionProfile(FreeProfile profile) async {
+    final locale = ref.read(localePreferencesProvider);
+    final isFa = locale.name == AppLocale.fa.name;
+    final isZh = locale.name.toLowerCase().contains('zh');
+    final title = _parseIconTitle(profile.title.en).name;
+    final consent = isFa ? profile.consent.fa : profile.consent.en;
+
+    // 保留原有确认弹窗。
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: Text(title),
+          content: SingleChildScrollView(child: Text(consent)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(isFa ? 'لغو' : (isZh ? '取消' : 'Cancel')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(isFa ? 'تأیید' : (isZh ? '确认' : 'Confirm')),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed != true || !mounted) return;
+    final isChinese = ref.read(localePreferencesProvider).name.startsWith('zh');
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => AlertDialog(
+        insetPadding: EdgeInsets.zero,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        content: Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            const SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(strokeWidth: 2.5),
+            ),
+            const SizedBox(width: 14),
+            Text(isChinese ? '正在添加……' : 'Adding...'),
+          ],
+        ),
+      ),
+    );
+
+
+
+    try {
+      final neededFeatures = profile.neededFeatures;
+      // 保留原有更新间隔及 Psiphon/WARP/Fragment 设置。
+      final userOverride = UserOverride(
+        name: title,
+        updateInterval: 12,
+        extraSecurity:
+            neededFeatures?.contains('psiphon_over_proxies') == true
+                ? 'psiphon'
+                : neededFeatures?.contains('warp_over_proxies') == true
+                    ? 'warp'
+                    : null,
+        enableFragment: neededFeatures?.contains('fragment'),
+      );
+
+      await ref.read(addProfileNotifierProvider.notifier).addManual(
+            url: profile.sublink,
+            userOverride: userOverride,
+          );
+    } catch (error, stackTrace) {
+      debugPrint('添加免费订阅失败：$error\n$stackTrace');
+    } finally {
+      if (mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+      }
+    }
+
+  }
+
+  // 添加单节点：通过原版 addConfig 保存为本地配置，并使用 tag 作为名称。
+  Future<void> _addSingleNode(Map<String, dynamic> node) async {
+    final isChinese =
+        ref.read(localePreferencesProvider).name.startsWith('zh');
+    final name = _singleNodeName(node);
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: Text(name),
+          content: Text(
+            isChinese
+                ? '确定添加这个单节点配置吗？'
+                : 'Do you want to add this single-node profile?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(isChinese ? '取消' : 'Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(isChinese ? '确认' : 'Confirm'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed != true || !mounted) return;
+    /*
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(isChinese ? '正在添加……' : 'Adding...'),
+      ),
+    );
+    */
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => AlertDialog(
+        insetPadding: EdgeInsets.zero,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        content: Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            const SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(strokeWidth: 2.5),
+            ),
+            const SizedBox(width: 14),
+            Text(isChinese ? '正在添加……' : 'Adding...'),
+          ],
+        ),
+      ),
+    );
+
+
+    try {
+      await ref.read(addProfileNotifierProvider.notifier).addConfig(
+            jsonEncode(node),
+            name: name,
+          );
+    } catch (error, stackTrace) {
+      debugPrint('添加单节点失败：$error\n$stackTrace');
+    } finally {
+      if (mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+      }
+    }    
+  }
+
+  // 列表界面。
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isChinese =
+        ref.watch(localePreferencesProvider).name.startsWith('zh');
+
+    return FractionallySizedBox(
+      heightFactor: 0.82,
+      child: Container(
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surface,
+          borderRadius: const BorderRadius.vertical(
+            top: Radius.circular(22),
+          ),
+        ),
+        child: Column(
+          children: [
+            // 顶部标题栏。
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 12, 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      isChinese ? '付费配置' : 'Paid Profiles',
+                      style: theme.textTheme.titleLarge,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: isChinese ? '刷新' : 'Refresh',
+                    onPressed: _loading ? null : _loadProfiles,
+                    icon: const Icon(Icons.refresh),
+                  ),
+                  IconButton(
+                    tooltip: isChinese ? '关闭' : 'Close',
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+            ),
+            Divider(
+              height: 1,
+              color: theme.colorScheme.outlineVariant,
+            ),
+
+            // 加载状态。
+            if (_loading)
+              const Expanded(
+                child: Center(child: CircularProgressIndicator()),
+              )
+
+            // 错误状态。
+            else if (_error != null)
+              Expanded(
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.cloud_off_outlined, size: 42),
+                        const SizedBox(height: 12),
+                        Text(_error!, textAlign: TextAlign.center),
+                        const SizedBox(height: 16),
+                        FilledButton.icon(
+                          onPressed: _loadProfiles,
+                          icon: const Icon(Icons.refresh),
+                          label: Text(isChinese ? '重新加载' : 'Retry'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              )
+
+            // 订阅和单节点混合列表。
+            else
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final crossAxisCount =
+                        constraints.maxWidth < 560 ? 1 : 2;
+
+                    return GridView.builder(
+                      padding: const EdgeInsets.all(16),
+                      itemCount: _profiles.length,
+                      gridDelegate:
+                          SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: crossAxisCount,
+                        mainAxisSpacing: 8,
+                        crossAxisSpacing: 8,
+                        mainAxisExtent: 72,
+                      ),
+                      itemBuilder: (context, index) {
+                        final item = _profiles[index];
+
+                        // 订阅项目使用自定义卡片，支持标题中的远程图标。
+                        if (item.subscription != null) {
+                          return _buildSubscriptionCard(item.subscription!);
+                        }
+
+                        // 单节点显示 tag 名称，点击后走 addConfig。
+                        final node = item.singleNode!;
+                        return Card(
+                          margin: EdgeInsets.zero,
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: () => _handlePaidProfileTap(
+                              () => _addSingleNode(node),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              child: Row(
+                                children: [
+                                  _buildRemoteIcon(
+                                    _singleNodeIconUrl(node),
+                                    Icons.hub_outlined,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          _singleNodeName(node),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: theme.textTheme.bodyMedium,
+                                        ),
+                                        Text(
+                                          isChinese ? '单节点' : 'Single node',
+                                          style: theme.textTheme.bodySmall
+                                              ?.copyWith(
+                                            color: theme.colorScheme
+                                                .onSurfaceVariant,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  // 未开通 VIP 时，在卡片右侧显示锁图标。
+                                  if (!MemberPage.isVip)
+                                    Padding(
+                                      padding: const EdgeInsets.only(left: 8),
+                                      child: Icon(
+                                        Icons.lock_outline,
+                                        size: 20,
+                                        color: theme.colorScheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    );
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+
+
+
+).hasMatch(accountId) || password.length < 8) {
+        _toast(_isChinese ? '账号 ID 必须为 8 位数字，密码至少 8 位' : 'Account ID must be 8 digits and password at least 8 characters');
+        return;
+      }
+      if (password != _confirmPasswordController.text) {
+        _toast(_isChinese ? '两次输入的密码不一致' : 'Passwords do not match');
+        return;
+      }
+      body.addAll({
+        'account_id': accountId,
+        'password': password,
+        if (email.isNotEmpty) 'email': email,
+      });
+    }
+    setState(() => _busy = true);
+    try {
+      final result = await _request(
+        '/api/payment/create',
+        method: 'POST',
+        authenticated: !registration,
+        body: body,
+      );
+      if (!mounted) return;
+      setState(() {
+        _paymentResult = result;
+        _showPurchase = true;
+      });
+    } catch (error) {
+      _toast(error.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _loadOrders() async {
+    try {
+      final result = await _request('/api/member/purchase/orders');
+      final raw = result['orders'] as List? ?? [];
+      if (mounted) setState(() {
+        _orders = raw.whereType<Map>()
+            .map((item) => Map<String, dynamic>.from(item)).toList();
+      });
+    } catch (error) {
+      _toast(error.toString().replaceFirst('Exception: ', ''));
+    }
+  }
+
+  Future<void> _redeem() async {
+    final code = _redeemController.text.trim();
+    if (code.isEmpty) return;
+    setState(() => _busy = true);
+    try {
+      await _request('/api/redeem', method: 'POST', body: {'code': code});
+      _redeemController.clear();
+      await _loadAccount();
+      _toast(_isChinese ? '兑换成功' : 'Redeemed successfully');
+    } catch (error) {
+      _toast(error.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _logout() async {
+    setState(() => _busy = true);
+    try {
+      await _request('/api/logout', method: 'POST');
+    } catch (_) {
+      // 即使服务端退出请求失败，也清除本地会话，避免继续携带旧 Cookie。
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('member_session_cookie');
+    if (!mounted) return;
+    setState(() {
+      _loggedIn = false;
+      _user = null;
+      _vip = null;
+      _orders = [];
+      _paymentResult = null;
+      _busy = false;
+    });
+  }
+
+  void _toast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  Widget _field(
+    TextEditingController controller,
+    String label, {
+    bool obscure = false,
+    TextInputType? keyboardType,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: TextField(
+        controller: controller,
+        obscureText: obscure,
+        keyboardType: keyboardType,
+        decoration: InputDecoration(
+          labelText: label,
+          border: const OutlineInputBorder(),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLogin() {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 440),
+        child: ListView(
+          padding: const EdgeInsets.all(20),
+          shrinkWrap: true,
+          children: [
+            const SizedBox(height: 24),
+            Icon(Icons.account_circle_outlined, size: 64,
+                color: Theme.of(context).colorScheme.primary),
+            const SizedBox(height: 16),
+            Text(_isChinese ? '登录会员中心' : 'Sign in',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 24),
+            _field(_identifierController,
+                _isChinese ? '邮箱 / 会员 ID' : 'Email / Member ID'),
+            _field(_passwordController,
+                _isChinese ? '密码' : 'Password', obscure: true),
+            FilledButton(
+              onPressed: _busy ? null : _login,
+              child: Text(_busy ? (_isChinese ? '请稍候…' : 'Please wait…') :
+                  (_isChinese ? '登录' : 'Sign in')),
+            ),
+            const SizedBox(height: 12),
+            if (MemberPage.registrationMode.toUpperCase() == 'A')
+              OutlinedButton(
+                onPressed: _busy ? null : () => setState(() => _registering = true),
+                child: Text(_isChinese ? '创建新账号' : 'Create account'),
+              )
+            else
+              OutlinedButton(
+                onPressed: _busy ? null : () async {
+                  setState(() => _registering = true);
+                  await _loadPurchaseOptions();
+                },
+                child: Text(_isChinese ? '购买并注册' : 'Purchase & Register'),
+              ),
+            if (_error != null && _error!.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Text(_error!, style: TextStyle(
+                    color: Theme.of(context).colorScheme.error)),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRegistration() {
+    final modeB = MemberPage.registrationMode.toUpperCase() == 'B';
+    return ListView(
+      padding: const EdgeInsets.all(20),
+      children: [
+        Row(children: [
+          IconButton(onPressed: () => setState(() => _registering = false),
+              icon: const Icon(Icons.arrow_back)),
+          Text(modeB
+              ? (_isChinese ? '购买并注册' : 'Purchase & Register')
+              : (_isChinese ? '普通注册' : 'Register'),
+              style: Theme.of(context).textTheme.titleLarge),
+        ]),
+        if (modeB) ...[
+          _field(_accountIdController,
+              _isChinese ? '账号 ID（8 位数字）' : 'Account ID (8 digits)',
+              keyboardType: TextInputType.number),
+          _field(_emailController,
+              _isChinese ? '邮箱（选填）' : 'Email (optional)',
+              keyboardType: TextInputType.emailAddress),
+        ] else
+          _field(_emailController,
+              _isChinese ? '邮箱' : 'Email',
+              keyboardType: TextInputType.emailAddress),
+        _field(_passwordController, _isChinese ? '密码（至少 8 位）' : 'Password (8+ characters)', obscure: true),
+        _field(_confirmPasswordController, _isChinese ? '确认密码' : 'Confirm password', obscure: true),
+        if (modeB) ..._buildPurchaseSelectors(),
+        const SizedBox(height: 8),
+        FilledButton(
+          onPressed: _busy ? null : () => modeB
+              ? _createPayment(registration: true)
+              : _registerA(),
+          child: Text(_busy
+              ? (_isChinese ? '请稍候…' : 'Please wait…')
+              : (modeB
+                  ? (_isChinese ? '创建支付订单' : 'Create payment')
+                  : (_isChinese ? '注册' : 'Register'))),
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _buildPurchaseSelectors() {
+    final currencies = _currenciesForSelectedMethod();
+    return [
+      DropdownButtonFormField<String>(
+        value: _packageId,
+        decoration: InputDecoration(
+          labelText: _isChinese ? 'VIP 套餐' : 'VIP package',
+          border: const OutlineInputBorder(),
+        ),
+        items: _packages.map((item) => DropdownMenuItem(
+          value: item['id'].toString(),
+          child: Text('${item['name']} · ${item['price']} ${item['currency'] ?? ''}'),
+        )).toList(),
+        onChanged: (value) => setState(() => _packageId = value),
+      ),
+      const SizedBox(height: 12),
+      DropdownButtonFormField<String>(
+        value: _methodCode,
+        decoration: InputDecoration(
+          labelText: _isChinese ? '支付方式' : 'Payment method',
+          border: const OutlineInputBorder(),
+        ),
+        items: _methods.map((item) => DropdownMenuItem(
+          value: item['code'].toString(),
+          child: Text(item['name']?.toString() ?? item['code'].toString()),
+        )).toList(),
+        onChanged: (value) => setState(() {
+          _methodCode = value;
+          final list = _currenciesForSelectedMethod();
+          _currencyCode = list.isNotEmpty ? list.first['code']?.toString() : null;
+        }),
+      ),
+      const SizedBox(height: 12),
+      if (currencies.isNotEmpty)
+        DropdownButtonFormField<String>(
+          value: currencies.any((item) => item['code']?.toString() == _currencyCode)
+              ? _currencyCode : currencies.first['code']?.toString(),
+          decoration: InputDecoration(
+            labelText: _isChinese ? '币种 / 网络' : 'Currency / Network',
+            border: const OutlineInputBorder(),
+          ),
+          items: currencies.map((item) => DropdownMenuItem(
+            value: item['code'].toString(),
+            child: Text([
+              item['name']?.toString() ?? item['code'].toString(),
+              if ((item['network'] ?? '').toString().isNotEmpty)
+                item['network'].toString(),
+            ].join(' · ')),
+          )).toList(),
+          onChanged: (value) => setState(() => _currencyCode = value),
+        ),
+      Align(
+        alignment: Alignment.centerRight,
+        child: TextButton.icon(
+          onPressed: _busy ? null : () => _loadPurchaseOptions(refresh: true),
+          icon: const Icon(Icons.refresh, size: 18),
+          label: Text(_isChinese ? '刷新套餐和支付方式' : 'Refresh options'),
+        ),
+      ),
+    ];
+  }
+
+  Widget _buildPaymentResult() {
+    final result = _paymentResult ?? {};
+    final payment = Map<String, dynamic>.from(result['payment'] as Map? ?? {});
+    final action = Map<String, dynamic>.from(payment['action'] as Map? ?? {});
+    final actionType = action['type']?.toString() ?? '';
+    final url = action['url']?.toString() ?? '';
+    final qr = action['qr_code']?.toString() ?? '';
+    final address = action['address']?.toString() ?? '';
+    final copyValue = action['copy_value']?.toString() ?? address;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(_isChinese ? '支付订单已创建' : 'Payment order created',
+              style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          Text('${_isChinese ? '订单号' : 'Order'}：${result['order_no'] ?? ''}'),
+          Text('${_isChinese ? '支付方式' : 'Method'}：${result['payment_method'] is Map ? result['payment_method']['name'] ?? '' : ''}'),
+          if (actionType.isNotEmpty) Text('${_isChinese ? '支付类型' : 'Action'}：$actionType'),
+          if (qr.startsWith('http'))
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Image.network(qr, height: 190, width: 190,
+                  errorBuilder: (_, __, ___) => const Icon(Icons.qr_code, size: 72)),
+            ),
+          if (url.isNotEmpty) SelectableText(url),
+          if (address.isNotEmpty) SelectableText(address),
+          if (action['amount'] != null) Text('${action['amount']} ${action['currency'] ?? ''}'),
+          if (action['network'] != null && action['network'].toString().isNotEmpty)
+            Text('${_isChinese ? '网络' : 'Network'}：${action['network']}'),
+          if (copyValue.isNotEmpty)
+            TextButton.icon(
+              onPressed: () {
+                // 剪贴板由系统文本选择菜单提供，避免额外引入插件依赖。
+                _toast(_isChinese ? '长按上方内容即可复制' : 'Long-press the text above to copy');
+              },
+              icon: const Icon(Icons.copy),
+              label: Text(_isChinese ? '复制信息请长按文本' : 'Long-press text to copy'),
+            ),
+          Text(_isChinese
+              ? '支付完成后可重新登录查看会员状态。'
+              : 'After payment, sign in again to check membership status.'),
+        ]),
+      ),
+    );
+  }
+
+  Widget _buildAccount() {
+    final accountId = _user?['account_id'] ?? _user?['invite_code'] ?? '';
+    final email = _user?['email'] ?? '';
+    final vipActive = _vip?['vip_active'] == true;
+    final permanent = _vip?['is_permanent'] == true;
+    final remaining = _vip?['vip_remaining_days'];
+    final expiry = _vip?['vip_expires_at'];
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Card(child: ListTile(
+          leading: const CircleAvatar(child: Icon(Icons.person)),
+          title: Text(accountId.toString()),
+          subtitle: Text(email.toString().isEmpty ? (_isChinese ? '未绑定邮箱' : 'No email') : email.toString()),
+          trailing: IconButton(
+            tooltip: _isChinese ? '退出登录' : 'Sign out',
+            onPressed: _busy ? null : _logout,
+            icon: const Icon(Icons.logout),
+          ),
+        )),
+        Card(child: ListTile(
+          leading: Icon(vipActive ? Icons.workspace_premium : Icons.lock_outline,
+              color: vipActive ? Colors.amber : null),
+          title: Text(vipActive
+              ? (_isChinese ? 'VIP 已开通' : 'VIP Active')
+              : (_isChinese ? '尚未开通 VIP' : 'VIP Inactive')),
+          subtitle: Text(permanent
+              ? (_isChinese ? '永久 VIP' : 'Lifetime VIP')
+              : '${_isChinese ? '剩余天数' : 'Days left'}：${remaining ?? 0} · ${expiry ?? ''}'),
+        )),
+        const SizedBox(height: 8),
+        FilledButton.icon(
+          onPressed: _busy ? null : () async {
+            setState(() { _showPurchase = true; _paymentResult = null; });
+            await _loadPurchaseOptions();
+          },
+          icon: const Icon(Icons.shopping_cart_outlined),
+          label: Text(_isChinese ? '购买 VIP' : 'Buy VIP'),
+        ),
+        const SizedBox(height: 12),
+        Text(_isChinese ? '卡密兑换' : 'Redeem code',
+            style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 8),
+        Row(children: [
+          Expanded(child: TextField(
+            controller: _redeemController,
+            decoration: InputDecoration(
+              hintText: _isChinese ? '输入兑换码' : 'Enter redeem code',
+              border: const OutlineInputBorder(),
+            ),
+          )),
+          const SizedBox(width: 8),
+          FilledButton(onPressed: _busy ? null : _redeem,
+              child: Text(_isChinese ? '兑换' : 'Redeem')),
+        ]),
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          onPressed: _busy ? null : _loadOrders,
+          icon: const Icon(Icons.receipt_long),
+          label: Text(_isChinese ? '查看购买订单' : 'Purchase orders'),
+        ),
+        ..._orders.map((order) => ListTile(
+          dense: true,
+          title: Text(order['order_no']?.toString() ?? ''),
+          subtitle: Text('${order['package_name'] ?? ''} · ${order['status'] ?? ''}'),
+          trailing: Text(order['amount']?.toString() ?? ''),
+        )),
+      ],
+    );
+  }
+
+  Widget _buildPurchase() {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Row(children: [
+          IconButton(
+            onPressed: () => setState(() { _showPurchase = false; _paymentResult = null; }),
+            icon: const Icon(Icons.arrow_back),
+          ),
+          Text(_isChinese ? '购买 VIP' : 'Buy VIP',
+              style: Theme.of(context).textTheme.titleLarge),
+          const Spacer(),
+          IconButton(
+            onPressed: _busy ? null : () => _loadPurchaseOptions(refresh: true),
+            icon: const Icon(Icons.refresh),
+          ),
+        ]),
+        if (_paymentResult != null) _buildPaymentResult(),
+        if (_paymentResult == null) ..._buildPurchaseSelectors(),
+        if (_paymentResult == null)
+          FilledButton(
+            onPressed: _busy ? null : () => _createPayment(registration: false),
+            child: Text(_busy ? (_isChinese ? '请稍候…' : 'Please wait…')
+                : (_isChinese ? '创建支付订单' : 'Create payment')),
+          ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final isChinese = ref.watch(localePreferencesProvider).name.startsWith('zh');
     return Scaffold(
-      appBar: AppBar(title: Text(isChinese ? '个人中心' : 'Member Center')),
-      body: Center(child: Text(isChinese ? '个人中心' : 'Member Center')),
+      appBar: AppBar(
+        title: Text(isChinese ? '个人中心' : 'Member Center'),
+        actions: [
+          if (_loggedIn)
+            IconButton(
+              tooltip: isChinese ? '刷新会员信息' : 'Refresh account',
+              onPressed: _loading || _busy ? null : _loadAccount,
+              icon: const Icon(Icons.refresh),
+            ),
+        ],
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _loggedIn
+              ? (_showPurchase ? _buildPurchase() : _buildAccount())
+              : _registering
+                  ? _buildRegistration()
+                  : _buildLogin(),
     );
   }
 }

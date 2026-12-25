@@ -2114,7 +2114,8 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final isCurrent = ModalRoute.of(context)?.isCurrent ?? true;
+    final isCurrent =
+        (ModalRoute.of(context)?.isCurrent ?? true) && TickerMode.of(context);
     if (!isCurrent) {
       _supportWasAway = true;
       return;

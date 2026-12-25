@@ -16,6 +16,8 @@ import 'package:hiddify/hiddifycore/hiddify_core_service_provider.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:dio/dio.dart' show ResponseType;
@@ -3629,19 +3631,42 @@ class _ManualFreeProfilesSheetState
               child: Image.network(qr, height: 190, width: 190,
                   errorBuilder: (_, __, ___) => const Icon(Icons.qr_code, size: 72)),
             ),
-          if (url.isNotEmpty) SelectableText(url),
+          if (url.isNotEmpty)
+            SelectableText(url),
+          if (url.isNotEmpty)
+            OutlinedButton.icon(
+              onPressed: () async {
+                final uri = Uri.tryParse(url);
+                if (uri == null || !await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+                  _toast(_isChinese ? '无法打开支付链接' : 'Unable to open payment link');
+                }
+              },
+              icon: const Icon(Icons.open_in_new),
+              label: Text(action['button_text']?.toString().isNotEmpty == true
+                  ? action['button_text'].toString()
+                  : (_isChinese ? '打开支付页面' : 'Open payment page')),
+            ),
           if (address.isNotEmpty) SelectableText(address),
-          if (action['amount'] != null) Text('${action['amount']} ${action['currency'] ?? ''}'),
+          if (action['amount'] != null)
+            Text('${action['amount']} ${action['currency'] ?? ''}'),
           if (action['network'] != null && action['network'].toString().isNotEmpty)
             Text('${_isChinese ? '网络' : 'Network'}：${action['network']}'),
+          if (action['text'] != null && action['text'].toString().isNotEmpty)
+            Text(action['text'].toString()),
+          ...action.entries
+              .where((entry) => !{
+                'type', 'url', 'qr_code', 'address', 'amount', 'currency',
+                'network', 'copy_value', 'text', 'button_text', 'label',
+              }.contains(entry.key) && entry.value != null && entry.value.toString().isNotEmpty)
+              .map((entry) => SelectableText('${entry.key}：${entry.value}')),
           if (copyValue.isNotEmpty)
             TextButton.icon(
-              onPressed: () {
-                // 剪贴板由系统文本选择菜单提供，避免额外引入插件依赖。
-                _toast(_isChinese ? '长按上方内容即可复制' : 'Long-press the text above to copy');
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: copyValue));
+                _toast(_isChinese ? '已复制' : 'Copied');
               },
               icon: const Icon(Icons.copy),
-              label: Text(_isChinese ? '复制信息请长按文本' : 'Long-press text to copy'),
+              label: Text(_isChinese ? '复制支付信息' : 'Copy payment information'),
             ),
           Text(_isChinese
               ? '支付完成后可重新登录查看会员状态。'

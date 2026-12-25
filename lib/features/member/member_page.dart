@@ -2916,7 +2916,6 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
                       readOnly: true,
                       decoration: InputDecoration(
                         labelText: _t('自动生成的会员 ID', 'Generated member ID'),
-                        helperText: _t('付款成功后将使用此 ID 登录', 'Use this ID to log in after payment.'),
                         border: const OutlineInputBorder(),
                         suffixIcon: IconButton(
                           tooltip: _t('重新生成 ID', 'Generate another ID'),
@@ -2933,6 +2932,18 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
                     icon: const Icon(Icons.copy_rounded),
                   ),
                 ],
+              ),
+              Padding(
+                padding: const EdgeInsets.only(top: 4, bottom: 12),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    _t('付款成功后将使用此 ID 登录', 'Use this ID to log in after payment.'),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                  ),
+                ),
               ),
               _field(
                 _purchasePasswordController,
@@ -3603,9 +3614,8 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
 
   @override
   Widget build(BuildContext context) {
-    // 已登录状态下，操作反馈统一使用浮动提示，不长期占据页面顶部。
-    if (_loggedIn &&
-        !_messageSnackBarScheduled &&
+    // 登录、注册及已登录操作的反馈统一使用浮动提示，不占据页面顶部。
+    if (!_messageSnackBarScheduled &&
         (_error.isNotEmpty || _notice.isNotEmpty)) {
       _messageSnackBarScheduled = true;
       final message = _error.isNotEmpty ? _error : _notice;
@@ -3658,8 +3668,6 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
             child: ListView(
               padding: const EdgeInsets.all(16),
               children: [
-                // 错误和成功提示只占列表顶部的一小块区域，不替换或遮挡页面主体。
-                if (!_loggedIn) _messageArea(),
                 if (_loggedIn) _buildProfileCard() else _buildAuthCard(),
                 if (_loggedIn) _buildPurchaseCard(),
                 if (_loggedIn) ...[

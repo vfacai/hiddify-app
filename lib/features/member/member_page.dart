@@ -2063,6 +2063,9 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
   Map<String, dynamic> _user = {};
   Map<String, dynamic> _vip = {};
   Map<String, dynamic>? _paymentResult;
+  // 未登录时创建、登录后仍未完成的注册订单，独立于当前账号的会员订单展示。
+  Map<String, dynamic>? _pendingRegistrationPaymentResult;
+  bool _pendingRegistrationExpanded = false;
 
   List<Map<String, dynamic>> _packages = [];
   List<Map<String, dynamic>> _methods = [];
@@ -2308,6 +2311,11 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
       await _loadProfile();
       if (!mounted) return;
       setState(() {
+        // 登录前创建的注册订单属于待创建的新账号，不能混入当前登录账号的付款信息。
+        if (_paymentResult != null && _orderType == 'registration') {
+          _pendingRegistrationPaymentResult = _paymentResult;
+          _paymentResult = null;
+        }
         _notice = _t('登录成功', 'Login successful.');
         _loginPasswordController.clear();
       });
@@ -2652,6 +2660,36 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
         } else if (_loggedIn) {
           await _loadProfile();
         }
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  // 查询登录前创建的注册订单；只更新独立保存的订单，不触碰当前账号订单。
+  Future<void> _refreshPendingRegistrationStatus() async {
+    final saved = _pendingRegistrationPaymentResult;
+    final order = _mapOf(saved?['order']);
+    final orderNo = (order['order_no'] ?? '').toString();
+    if (orderNo.isEmpty || _busy) return;
+    setState(() { _busy = true; _error = ''; });
+    try {
+      final data = await _request('/api/purchase/status?order_no=' + Uri.encodeQueryComponent(orderNo));
+      if (!mounted) return;
+      final updatedOrder = _mapOf(data['order']);
+      setState(() {
+        _pendingRegistrationPaymentResult = {
+          ...?saved,
+          'order': updatedOrder,
+          'payment': {..._mapOf(saved?['payment']), ..._mapOf(data['payment'])},
+        };
+        _notice = _orderStatusText((updatedOrder['status'] ?? '').toString());
+      });
+      if (updatedOrder['status'] == 'paid') {
+        final accountId = (updatedOrder['account_id'] ?? order['account_id'] ?? '').toString();
+        await _showRegistrationSuccessDialog(accountId, orderNo);
       }
     } catch (error) {
       if (mounted) setState(() => _error = error.toString().replaceFirst('Exception: ', ''));
@@ -3556,6 +3594,198 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
     });
   }
 
+  // 登录后独立展示此前创建的注册订单，继续使用原付款链接，不重新创建订单。
+  Widget _buildPendingRegistrationOrderCard() {
+    final result = _pendingRegistrationPaymentResult;
+    if (result == null) return const SizedBox.shrink();
+    final order = _mapOf(result['order']);
+    final action = _mapOf(_mapOf(result['payment'])['action']);
+    final orderNo = (order['order_no'] ?? '').toString();
+    final accountId = (order['account_id'] ?? '').toString();
+    final status = (order['status'] ?? '').toString();
+    final paymentUrl = (action['url'] ?? '').toString();
+    final qrUrl = (action['qr_code'] ?? '').toString();
+    return Card(
+      child: ExpansionTile(
+        initiallyExpanded: _pendingRegistrationExpanded,
+        onExpansionChanged: (expanded) => setState(() => _pendingRegistrationExpanded = expanded),
+        leading: const Icon(Icons.person_add_alt_1_outlined),
+        title: Text(_t('之前创建的注册订单', 'Previous registration order')),
+        subtitle: Text(_t('此订单用于创建新账号，不属于当前登录账号。', 'This order creates a new account and is not part of the account currently signed in.')),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        children: [
+          if (orderNo.isNotEmpty) SelectableText(_t('订单号：', 'Order: ') + orderNo),
+          if (accountId.isNotEmpty) SelectableText(_t('待创建会员 ID：', 'New Member ID: ') + accountId),
+          if (order['package_name'] != null) Text(_t('购买套餐：', 'Package: ') + order['package_name'].toString()),
+          if (order['amount'] != null) Text(_t('订单金额：', 'Amount: ') + r'    if (_paymentResult == null) return const SizedBox.shrink();
+    final order = _mapOf(_paymentResult!['order']);
+    final payment = _mapOf(_paymentResult!['payment']);
+    final action = _mapOf(payment['action']);
+    final orderNo = (order['order_no'] ?? '').toString();
+    final actionType = (action['type'] ?? '').toString();
+    final registrationAccountId = _orderType == 'registration'
+        ? (order['account_id'] ?? '').toString()
+        : '';
+
+    final values = <MapEntry<String, String>>[];
+    for (final entry in action.entries) {
+      if (entry.value == null || entry.value is Map || entry.value is List) continue;
+      final value = entry.value.toString().trim();
+      if (value.isNotEmpty && !['type', 'url', 'qr_code', 'button_text'].contains(entry.key)) {
+        values.add(MapEntry(entry.key, _paymentFieldValue(entry.key, value)));
+      }
+    }
+
+    return Card(
+      key: _paymentCardKey,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(_t('付款信息', 'Payment details'), style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 8),
+            if (orderNo.isNotEmpty) Text(_t('订单号：', 'Order: ') + orderNo),
+            if (order['status'] != null)
+              Text(_t('订单状态：', 'Status: ') + _orderStatusText(order['status'].toString())),
+            if (actionType.isNotEmpty)
+              Text(_t('付款方式：', 'Payment type: ') + _paymentActionText(actionType)),
+            if (order['package_name'] != null)
+              Text(_t('购买套餐：', 'Package: ') + order['package_name'].toString()),
+            if (order['amount'] != null)
+              Text(_t('订单金额：', 'Order amount: ') + '\$' + order['amount'].toString()),
+            if (registrationAccountId.isNotEmpty)
+              SelectableText(_t('会员 ID：', 'Member ID: ') + registrationAccountId),
+            const Divider(),
+            ...values.map((entry) => ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(_paymentFieldLabel(entry.key)),
+                  subtitle: SelectableText(entry.value),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.copy_rounded),
+                    onPressed: () => _copy(entry.value),
+                  ),
+                )),
+            if ((action['qr_code'] ?? '').toString().startsWith('http'))
+              OutlinedButton.icon(
+                onPressed: () => _openUrl(action['qr_code'].toString()),
+                icon: const Icon(Icons.qr_code_2_rounded),
+                label: Text(_t('打开付款二维码', 'Open payment QR')),
+              ),
+            if ((action['url'] ?? '').toString().startsWith('http'))
+              FilledButton.icon(
+                onPressed: () => _openUrl(action['url'].toString()),
+                icon: const Icon(Icons.open_in_new_rounded),
+                label: Text(
+                  _isChinese
+                      ? '前往付款'
+                      : ((action['button_text'] ?? '').toString().isEmpty
+                          ? 'Open payment page'
+                          : action['button_text'].toString()),
+                ),
+              ),
+            if (kDebugMode)
+              OutlinedButton.icon(
+                onPressed: _busy ? null : _simulatePaymentSuccessForTest,
+                icon: const Icon(Icons.bug_report_rounded),
+                label: Text(_t('测试：模拟付款成功', 'Test: simulate payment success')),
+              ),
+            OutlinedButton.icon(
+              onPressed: _busy ? null : _refreshPaymentStatus,
+              icon: const Icon(Icons.refresh_rounded),
+              label: Text(_t('查询支付状态', 'Refresh payment status')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // 登录、注册及已登录操作的反馈统一使用浮动提示，不占据页面顶部。
+    if (!_messageSnackBarScheduled &&
+        (_error.isNotEmpty || _notice.isNotEmpty)) {
+      _messageSnackBarScheduled = true;
+      final message = _error.isNotEmpty ? _error : _notice;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(message),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        setState(() {
+          _error = '';
+          _notice = '';
+          _messageSnackBarScheduled = false;
+        });
+      });
+    }
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(_t('个人中心', 'Member Center')),
+        actions: [
+          if (_loggedIn)
+            IconButton(
+              tooltip: _t('刷新会员资料', 'Refresh member profile'),
+              onPressed: _busy
+                  ? null
+                  : () async {
+                      setState(() => _busy = true);
+                      try {
+                        await _loadProfile();
+                        if (mounted) setState(() => _notice = _t('资料已刷新', 'Profile refreshed.'));
+                      } catch (error) {
+                        if (mounted) setState(() => _error = error.toString());
+                      } finally {
+                        if (mounted) setState(() => _busy = false);
+                      }
+                    },
+              icon: const Icon(Icons.refresh_rounded),
+            ),
+        ],
+      ),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                if (_loggedIn) _buildProfileCard() else _buildAuthCard(),
+                if (_loggedIn) _buildPurchaseCard(),
+                if (_loggedIn) ...[
+                  _buildRedeemCard(),
+                  _buildOrdersCard(),
+                ],
+                _buildPaymentCard(),
+                const SizedBox(height: 24),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+ + order['amount'].toString()),
+          Text(_t('订单状态：', 'Status: ') + _orderStatusText(status)),
+          const SizedBox(height: 8),
+          if (qrUrl.startsWith('http'))
+            OutlinedButton.icon(onPressed: () => _openUrl(qrUrl), icon: const Icon(Icons.qr_code_2_rounded), label: Text(_t('打开付款二维码', 'Open payment QR'))),
+          if (paymentUrl.startsWith('http'))
+            FilledButton.icon(onPressed: () => _openUrl(paymentUrl), icon: const Icon(Icons.open_in_new_rounded), label: Text(_t('继续支付此注册订单', 'Continue this registration payment'))),
+          OutlinedButton.icon(onPressed: _busy ? null : _refreshPendingRegistrationStatus, icon: const Icon(Icons.refresh_rounded), label: Text(_t('查询此订单状态', 'Refresh this order status'))),
+        ],
+      ),
+    );
+  }
+
   Widget _buildPaymentCard() {
     if (_paymentResult == null) return const SizedBox.shrink();
     final order = _mapOf(_paymentResult!['order']);
@@ -3703,6 +3933,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
                   _buildRedeemCard(),
                   _buildOrdersCard(),
                 ],
+                _buildPendingRegistrationOrderCard(),
                 _buildPaymentCard(),
                 const SizedBox(height: 24),
               ],

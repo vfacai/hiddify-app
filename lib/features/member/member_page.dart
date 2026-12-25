@@ -2059,7 +2059,6 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
   bool _catalogLoading = false;
   bool _showPasswordTools = false;
   bool _showEmailTools = false;
-  bool _bindingInviter = false;
 
   String _cookie = '';
   String _error = '';
@@ -2938,7 +2937,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
+        builder: (dialogBuilderContext, setDialogState) => AlertDialog(
           title: Text(_t('绑定邀请人', 'Bind an inviter')),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -2965,7 +2964,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
                 const SizedBox(height: 6),
                 Text(
                   localError,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                  style: TextStyle(color: Theme.of(dialogBuilderContext).colorScheme.error),
                 ),
               ],
             ],
@@ -3014,7 +3013,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
                         if (dialogContext.mounted) {
                           Navigator.of(dialogContext).pop();
                         }
-                        ScaffoldMessenger.of(context).showSnackBar(
+                        ScaffoldMessenger.of(this.context).showSnackBar(
                           SnackBar(content: Text(_t('邀请人绑定成功', 'Inviter bound successfully.'))),
                         );
                       } catch (error) {
@@ -3040,8 +3039,8 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
   }
 
   // 已绑定后不再提供修改入口，点击状态按钮时展示其他获取 VIP 福利的方式。
-  Future<void> _showReferralBenefitsDialog() {
-    return showDialog<void>(
+  Future<void> _showReferralBenefitsDialog() async {
+    await showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Row(

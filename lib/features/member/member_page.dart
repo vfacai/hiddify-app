@@ -2036,7 +2036,7 @@ class MemberCenterContent extends ConsumerStatefulWidget {
   ConsumerState<MemberCenterContent> createState() => _MemberCenterContentState();
 }
 
-class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
+class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with WidgetsBindingObserver {
   static const String _cookieKey = 'member_session_cookie';
   static const String _catalogCacheKey = 'member_catalog_cache';
   static const Duration _catalogCacheDuration = Duration(hours: 1);
@@ -2098,8 +2098,17 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _generatePurchaseAccountId();
     _initialize();
+  }
+
+  // 从后台返回前台时触发一次本地重建，按当前时间重新计算 VIP 剩余天数，不请求后端。
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted && _loggedIn) {
+      setState(() {});
+    }
   }
 
   // 本地生成 8 位数字账号 ID，不额外请求后端。
@@ -2111,6 +2120,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _identifierController.dispose();
     _loginPasswordController.dispose();
     _registerEmailController.dispose();

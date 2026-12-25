@@ -3631,8 +3631,8 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
                   const SizedBox(height: 10),
                   Text(
                     _t(
-                      '🎁 邀请好友，一起畅享免费 VIP！好友绑定你的邀请码后，自动获得 $inviteeRewardDays 天免费 VIP；你也会获得 $inviterRewardDays 天 VIP 奖励！邀请越多，福利越多，快把 HiYaVPN 分享给朋友吧！',
-                      '🎁 Invite friends and enjoy free VIP together! After binding your code, each friend automatically receives $inviteeRewardDays days of free VIP, and you earn $inviterRewardDays VIP reward days too. The more friends you invite, the more you earn. Share HiYaVPN today!',
+                      '🎁 邀请好友，一起畅享免费 VIP！\\n\\n好友绑定你的邀请码后，自动获得 $inviteeRewardDays 天免费 VIP；你也会获得 $inviterRewardDays 天 VIP 奖励！邀请越多，福利越多，快把 HiYaVPN 分享给朋友吧！',
+                      '🎁 Invite friends and enjoy free VIP together!\\n\\nAfter binding your code, each friend automatically receives $inviteeRewardDays days of free VIP, and you earn $inviterRewardDays VIP reward days too. The more friends you invite, the more you earn. Share HiYaVPN today!',
                     ),
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                           color: colors.onSurfaceVariant,
@@ -3642,7 +3642,29 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
                 ],
               ),
             ),
-            const SizedBox(height: 14),
+
+          ],
+        ),
+      ),
+    );
+  }
+
+
+  // 将邮箱、密码和退出登录操作放在个人中心列表末尾。
+  Widget _buildAccountSettingsCard() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              _t('账号设置', 'Account settings'),
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+            ),
+            const SizedBox(height: 12),
             OutlinedButton(
               onPressed: () => setState(() => _showEmailTools = !_showEmailTools),
               child: Text(_t('修改 / 绑定邮箱', 'Update email')),
@@ -3650,7 +3672,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
             if (_showEmailTools) ...[
               const SizedBox(height: 10),
               _field(_newEmailController, _t('新邮箱地址', 'New email address'),
-                keyboardType: TextInputType.emailAddress),
+                  keyboardType: TextInputType.emailAddress),
               _actionButton(_t('保存邮箱', 'Save email'), _updateEmail),
             ],
             const SizedBox(height: 8),
@@ -4969,6 +4991,8 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
                   _buildOrdersCard(),
                   const SizedBox(height: 12),
                   _buildSupportCard(),
+                  const SizedBox(height: 12),
+                  _buildAccountSettingsCard(),
                   const SizedBox(height: 12),
                 ] else
                   _buildAuthCard(),

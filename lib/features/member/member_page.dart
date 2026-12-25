@@ -3083,6 +3083,26 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
     );
   }
 
+  // 将后端返回的到期时间统一显示为清晰的本地日期时间。
+  String _formatVipExpiry(String value) {
+    final raw = value.trim();
+    if (raw.isEmpty) return '';
+    DateTime? date = DateTime.tryParse(raw);
+    if (date == null) {
+      final timestamp = int.tryParse(raw);
+      if (timestamp != null) {
+        date = DateTime.fromMillisecondsSinceEpoch(
+          timestamp.abs() < 1000000000000 ? timestamp * 1000 : timestamp,
+          isUtc: true,
+        );
+      }
+    }
+    if (date == null) return raw;
+    final local = date.toLocal();
+    String two(int number) => number.toString().padLeft(2, '0');
+    return '${local.year}-${two(local.month)}-${two(local.day)} ${two(local.hour)}:${two(local.minute)}';
+  }
+
   Widget _buildProfileCard() {
     final accountId = (_user['account_id'] ?? _user['invite_code'] ?? '').toString();
     final email = (_user['email'] ?? '').toString();
@@ -3137,7 +3157,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
               ),
             ),
             if (expires.isNotEmpty && !permanent)
-              Text(_t('到期时间：', 'Expires: ') + expires),
+              Text(_t('到期时间：', 'Expires: ') + _formatVipExpiry(expires)),
             const SizedBox(height: 8),
             if (email.isNotEmpty)
               Text(_t('邮箱：', 'Email: ') + email)
@@ -3385,6 +3405,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
 
   Widget _buildPurchaseCard() {
     return Card(
+      clipBehavior: Clip.antiAlias,
       child: ExpansionTile(
         initiallyExpanded: _purchaseExpanded,
         onExpansionChanged: (expanded) {
@@ -3770,6 +3791,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
 
     return Scaffold(
       appBar: AppBar(
+        centerTitle: true,
         title: Text(_t('个人中心', 'Member Center')),
         actions: [
           if (_loggedIn)
@@ -3800,12 +3822,17 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> {
               controller: _pageScrollController,
               padding: const EdgeInsets.all(16),
               children: [
-                if (_loggedIn) _buildProfileCard() else _buildAuthCard(),
-                if (_loggedIn) _buildPurchaseCard(),
                 if (_loggedIn) ...[
+                  _buildProfileCard(),
+                  const SizedBox(height: 12),
+                  _buildPurchaseCard(),
+                  const SizedBox(height: 12),
                   _buildRedeemCard(),
+                  const SizedBox(height: 12),
                   _buildOrdersCard(),
-                ],
+                  const SizedBox(height: 12),
+                ] else
+                  _buildAuthCard(),
                 _buildPendingRegistrationOrderCard(),
                 _buildPaymentCard(),
                 const SizedBox(height: 24),

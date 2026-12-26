@@ -1183,7 +1183,9 @@ class _MemberStartupGateState extends ConsumerState<MemberStartupGate> {
 
     if (cachedConfig != null) {
       // 本地存在缓存时先解析；无论是否过期，都不显示初始化遮罩。
-      MemberPage.parseRemoteConfig(cachedConfig.content);
+      MemberPage.parseRemoteConfig(
+        MemberPage.decodeConfigIfBase64(cachedConfig.content),
+      );
 
       if (cachedConfig.isFresh) {
         debugPrint('本地 config.txt 未过期，直接使用缓存。');

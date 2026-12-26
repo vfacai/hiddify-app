@@ -10,7 +10,7 @@ class LogsOverviewState {
   const LogsOverviewState({
     required this.minLevel,
     this.logs = const [],
-    this.paused = false,
+    this.paused = true,
     this.text = '',
     this.category,
   });
@@ -18,7 +18,7 @@ class LogsOverviewState {
   /// oldest first, already filtered
   final List<LogRecord> logs;
 
-  /// while paused the list stops updating, but the ring keeps filling
+  /// true means log collection is disabled; false means collection is enabled
   final bool paused;
 
   /// free text the message must contain

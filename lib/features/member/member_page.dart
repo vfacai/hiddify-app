@@ -78,7 +78,7 @@ static String user_api = '';
   }
 
   // config.txt 本地缓存有效期（小时），可按需要修改。
-  static const int configCacheHours = 0;
+  static const int configCacheHours = 1;
 
   // 本地缓存文件名。
   static const String configCacheFileName = 'config.txt';
@@ -1065,6 +1065,9 @@ class _MemberStartupGateState extends ConsumerState<MemberStartupGate> {
         return;
       }
 
+      debugPrint('清理节点');
+debugPrint('自动删除标题关键词：${MemberPage.autoDeleteTitleKeywords}');
+debugPrint('自动删除链接关键词：${MemberPage.autoDeleteUrlKeywords}');
       await MemberPage.autoDeleteMatchingSubscriptions(ref); //自动删除配置
       // 缓存已过期：先正常进入首页，再在后台更新配置。
       debugPrint('本地 config.txt 已超过有效期，后台更新配置。');

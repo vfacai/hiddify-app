@@ -71,12 +71,12 @@ class LogsOverviewNotifier extends _$LogsOverviewNotifier with AppLogger {
   }
 
   void pause() {
-    loggy.debug("pausing");
-    state = state.copyWith(paused: true);
+    logSetRingEnabled(false);
+    state = state.copyWith(paused: true, logs: _view());
   }
 
   void resume() {
-    loggy.debug("resuming");
+    logSetRingEnabled(true);
     state = state.copyWith(paused: false, logs: _view());
   }
 

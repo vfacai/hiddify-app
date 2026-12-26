@@ -97,35 +97,114 @@ static String user_api = '';
     return File(p.join(directory.path, configCacheFileName));
   }
 
-  // 读取本地缓存，并检查是否仍在有效期内。
-  static Future<({String content, bool isFresh})?> readConfigCache() async {
+  // config.txt 中记录上次成功的域名，不额外创建缓存文件。
+  static const String configDomainPrefix = '# last_domain=';
+
+  // 读取本地缓存，并提取上次成功的域名。
+  static Future<({String content, String? domain, bool isFresh})?> readConfigCache() async {
     try {
       final file = await _getConfigCacheFile();
       if (!await file.exists()) return null;
 
-      final content = await file.readAsString();
-      if (content.trim().isEmpty) return null;
+      final rawContent = await file.readAsString();
+      if (rawContent.trim().isEmpty) return null;
+
+      String? savedDomain;
+      final lines = rawContent.split(RegExp(r'\r?\n'));
+      final domainLineIndex = lines.indexWhere(
+        (line) => line.trim().startsWith(configDomainPrefix),
+      );
+
+      if (domainLineIndex >= 0) {
+        savedDomain = lines[domainLineIndex]
+            .trim()
+            .substring(configDomainPrefix.length)
+            .trim();
+        lines.removeAt(domainLineIndex);
+      }
+
+      final content = lines.join('\n').trim();
+      if (content.isEmpty) return null;
 
       final modified = await file.lastModified();
       final age = DateTime.now().difference(modified);
       final isFresh = age < const Duration(hours: configCacheHours);
 
-      return (content: content, isFresh: isFresh);
+      return (
+        content: content,
+        domain: savedDomain?.isEmpty == true ? null : savedDomain,
+        isFresh: isFresh,
+      );
     } catch (error) {
       debugPrint('读取本地 config.txt 失败：$error');
       return null;
     }
   }
 
-  // 保存成功获取的 config.txt 到本地。
-  static Future<void> saveConfigCache(String content) async {
+  // 保存配置内容，并把上次成功的域名写入同一个 config.txt。
+  static Future<void> saveConfigCache(
+    String content, {
+    String? domain,
+  }) async {
     try {
       final file = await _getConfigCacheFile();
       await file.parent.create(recursive: true);
-      await file.writeAsString(content, flush: true);
+
+      final savedContent = domain == null || domain.trim().isEmpty
+          ? content
+          : '$configDomainPrefix${normalizeConfigDomain(domain)}\n$content';
+
+      await file.writeAsString(savedContent, flush: true);
       debugPrint('config.txt 已保存到本地：${file.path}');
     } catch (error) {
       debugPrint('保存本地 config.txt 失败：$error');
+    }
+  }
+
+  // 统一域名格式，避免末尾斜杠造成重复请求。
+  static String normalizeConfigDomain(String domain) {
+    var value = domain.trim().replaceAll(RegExp(r'/+$'), '');
+    if (!value.startsWith('http://') && !value.startsWith('https://')) {
+      value = 'https://$value';
+    }
+    return value;
+  }
+
+  // 判断解码后的内容是否像有效的远程配置。
+  static bool isValidConfigContent(String content) {
+    return RegExp(
+      r'<(peizi|yumin)>|show_member_center\s*={1,3}',
+      caseSensitive: false,
+    ).hasMatch(content);
+  }
+
+  // 自动识别 Base64 / Base64URL；不是 Base64 或解码后不像配置时保留原文。
+  static String decodeConfigIfBase64(String content) {
+    final original = content.trim();
+
+    if (isValidConfigContent(original)) return original;
+
+    var encoded = original.replaceAll(RegExp(r'\s+'), '');
+    if (encoded.isEmpty ||
+        !RegExp(r'^[A-Za-z0-9+/_-]*={0,2}$').hasMatch(encoded)) {
+      return original;
+    }
+
+    try {
+      encoded = encoded.replaceAll('-', '+').replaceAll('_', '/');
+      while (encoded.length % 4 != 0) {
+        encoded += '=';
+      }
+
+      final decoded = utf8.decode(
+        base64Decode(encoded),
+        allowMalformed: false,
+      ).trim();
+
+      return isValidConfigContent(decoded) ? decoded : original;
+    } catch (error) {
+      debugPrint('Base64 配置解码失败，按普通文本处理：$error');
+      return original;
     }
   }
 
@@ -150,16 +229,39 @@ static Future<bool> fetchRemoteConfig() {
 
 // 真正执行一次远程配置获取。
 static Future<bool> _fetchRemoteConfig() async {
+  // 1. 优先尝试上次成功的域名。
+  final cache = await readConfigCache();
+  final lastDomain = cache?.domain;
 
-  // 获取当前年份并进行 Base64 编码
+  if (lastDomain != null && lastDomain.isNotEmpty) {
+    debugPrint('优先尝试上次成功的配置域名：$lastDomain');
+    if (await fetchConfigFromDomain(lastDomain)) {
+      return true;
+    }
+  }
+
+  // 2. 上次成功域名不可用时，依次尝试默认备用域名。
+  for (final domain in defaultConfigDomains) {
+    final normalizedDomain = normalizeConfigDomain(domain);
+
+    // 上一步已经尝试过的域名不重复请求。
+    if (lastDomain != null &&
+        normalizeConfigDomain(lastDomain) == normalizedDomain) {
+      continue;
+    }
+
+    debugPrint('尝试默认备用域名：$normalizedDomain');
+    if (await fetchConfigFromDomain(normalizedDomain)) {
+      return true;
+    }
+  }
+
+  // 3. 默认域名都失败后，再生成当前年份对应的动态域名。
   final currentYear = DateTime.now().year.toString();
+  final encodedYear = base64Encode(utf8.encode(currentYear))
+      .replaceAll('=', '')
+      .toLowerCase();
 
-  final encodedYear = base64Encode(
-    utf8.encode(currentYear),
-  ).replaceAll('=', '').toLowerCase();
-
-
-  // 生成候选域名
   const domainSuffixes = [
     '.com',
     '.xyz',
@@ -172,16 +274,12 @@ static Future<bool> _fetchRemoteConfig() async {
       .map((suffix) => '$encodedYear$suffix')
       .toList();
 
-  debugPrint('配置候选域名：$candidateDomains');
+  debugPrint('开始并发探测动态配置域名：$candidateDomains');
 
-
-  // 并发探测所有候选域名
   final probeResults = await Future.wait(
     candidateDomains.map(probeRemoteDomain),
   );
 
-
-  // 筛选有效域名，并按照响应速度排序
   final validDomains = probeResults
       .whereType<Map<String, dynamic>>()
       .toList()
@@ -190,58 +288,82 @@ static Future<bool> _fetchRemoteConfig() async {
           .compareTo(right['响应时间'] as int),
     );
 
+  // 动态域名已通过 HTTPS / HTTP 的 <ok> 检测，按测速结果依次获取配置。
+  for (final domainInfo in validDomains) {
+    final domain = domainInfo['配置地址'] as String;
+    debugPrint('尝试动态配置域名：$domain');
 
-  // 保留原代码中的本地测试地址
-  validDomains.insert(0, {
-    '配置地址': 'http://127.0.0.1',
-    '响应时间': 0,
-  });
-
-
-  if (validDomains.isEmpty) {
-    debugPrint('没有找到有效配置域名');
-    return false;
+    if (await fetchConfigFromDomain(
+      domain,
+      alreadyValidated: true,
+    )) {
+      return true;
+    }
   }
 
+  // 保留原来的本地测试地址，但放到所有正式域名之后，避免影响优先级。
+  debugPrint('尝试本地测试配置地址：http://127.0.0.1');
+  if (await fetchConfigFromDomain(
+    'http://127.0.0.1',
+    alreadyValidated: true,
+  )) {
+    return true;
+  }
 
-  // 按照响应速度依次获取 config.txt
-  for (final domainInfo in validDomains) {
+  debugPrint('所有远程配置域名均未能获取配置');
+  return false;
+}
 
-    final configUrl = domainInfo['配置地址'] as String;
+// 从指定域名获取并解析 config.txt。
+static Future<bool> fetchConfigFromDomain(
+  String domain, {
+  bool alreadyValidated = false,
+}) async {
+  final baseUrl = normalizeConfigDomain(domain);
 
-    final configFileUrl = '$configUrl/config.txt';
+  try {
+    // 默认备用域名必须先通过根目录的 HTTP 200 + <ok> 检测。
+    if (!alreadyValidated) {
+      final rootResult = await requestRemoteText('$baseUrl/');
+      if (rootResult == null ||
+          rootResult['状态码'] != 200 ||
+          !RegExp(r'<ok>[\s\S]*?</ok>', caseSensitive: false)
+              .hasMatch(rootResult['内容'] as String)) {
+        debugPrint('备用域名检测未通过：$baseUrl');
+        return false;
+      }
+    }
 
+    final configFileUrl = '$baseUrl/config.txt';
     debugPrint('正在获取配置：$configFileUrl');
 
-
     final requestResult = await requestRemoteText(configFileUrl);
+    if (requestResult == null || requestResult['状态码'] != 200) {
+      return false;
+    }
 
-    if (requestResult == null) continue;
+    final rawContent = requestResult['内容'] as String;
+    final configContent = decodeConfigIfBase64(rawContent);
 
+    if (!isValidConfigContent(configContent)) {
+      debugPrint('配置内容无效：$configFileUrl');
+      return false;
+    }
 
-    final statusCode = requestResult['状态码'] as int;
-
-    final configContent = requestResult['内容'] as String;
-
-    if (statusCode != 200) continue;
-
-
-    // 解析配置文件，并保存完整内容供下次启动使用。
+    // 保持原有解析逻辑不变。
     parseRemoteConfig(configContent);
-    await saveConfigCache(configContent);
+    await saveConfigCache(configContent, domain: baseUrl);
 
     debugPrint('远程配置获取成功：$configFileUrl');
-
     debugPrint('自动链接：$autoProfilesUrl');
     debugPrint('手动链接：$manualProfileUrl');
     debugPrint('域名替换规则：$domainReplacementRules');
 
     return true;
+  } catch (error, stackTrace) {
+    debugPrint('获取远程配置失败：$baseUrl，$error\n$stackTrace');
+    return false;
   }
-
-
-  debugPrint('所有有效域名均未能获取配置');
-  return false;
 }
 
 

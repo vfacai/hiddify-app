@@ -51,6 +51,8 @@ class MemberPage {
   // 注册模式：false = A 普通邮箱注册；true = B 购买并注册。
   // 切换此变量即可改变 App 注册流程，不需要修改后端接口。
   static const bool purchaseRegistrationMode = false;
+  //日志显示或者隐藏
+  static bool showLogs = false;
 
   // 启动时调用：远程配置成功才显示原版 Hiddify 页面。
   static Widget startupGate({required Widget child}) {
@@ -78,7 +80,7 @@ static String user_api = '';
   }
 
   // config.txt 本地缓存有效期（小时），可按需要修改。
-  static const int configCacheHours = 1;
+  static const int configCacheHours = 0;
 
   // 本地缓存文件名。
   static const String configCacheFileName = 'config.txt';
@@ -121,7 +123,7 @@ static String user_api = '';
     }
   }
 
-static List<String> autoDeleteTitleKeywords = [ '关键词1', '关键词2', 'Pattern', ]; 
+static List<String> autoDeleteTitleKeywords = [ '中转', '节点', 'Pattern', '免',]; 
 static List<String> autoDeleteUrlKeywords = [ '关键词1', '关键词2', '关键词3', ];
 
 
@@ -1061,7 +1063,7 @@ class _MemberStartupGateState extends ConsumerState<MemberStartupGate> {
           _checkingCache = false;
           _initialized = true;
         });
-        //await MemberPage.autoDeleteMatchingSubscriptions(ref); //自动删除配置
+        await MemberPage.autoDeleteMatchingSubscriptions(ref); //自动删除配置
         return;
       }
 
@@ -2219,10 +2221,15 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
     try {
       final uri = Uri.parse(base + path);
       // 中文请求统一携带 lang=zh，保留接口原有查询参数。
+      final language = ref.read(localePreferencesProvider).name;
+      final timestamp = DateTime.now().millisecondsSinceEpoch;
+
       final requestUri = _isChinese
           ? uri.replace(queryParameters: {
               ...uri.queryParameters,
-              'lang': 'zh',
+              'lang': language,
+              't': timestamp.toString(),
+              //'lang': 'zh',
             })
           : uri;
       final request = await client.openUrl(

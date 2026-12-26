@@ -63,11 +63,14 @@ class MemberPage {
 // 远程配置模块
 // ============================================================
 
-static String autoProfilesUrl = '';
-static String manualProfileUrl = '';
-static String manualPaidProfilesUrl = '';
-static String user_api = '';
-
+  static String autoProfilesUrl = '';
+  static String manualProfileUrl = '';
+  static String manualPaidProfilesUrl = '';
+  static String user_api = '';
+  //用户参数
+  static String userId = '';
+  static String userEmail = '';
+  static String inviteCode = '';
 
   // 远程配置控制个人中心入口；没有配置项时默认隐藏。
   static bool showMemberCenter = false;
@@ -80,13 +83,14 @@ static String user_api = '';
   }
 
   // config.txt 本地缓存有效期（小时），可按需要修改。
-  static const int configCacheHours = 0;
+  static const int configCacheHours = 10;
 
   // 本地缓存文件名。
   static const String configCacheFileName = 'config.txt';
 
   // 首选域名。
   static const List<String> defaultConfigDomains = [
+    'http://127.0.0.1',
     'https://备用域名1.com',
     'https://备用域名2.com',
   ];
@@ -301,14 +305,6 @@ static Future<bool> _fetchRemoteConfig() async {
     }
   }
 
-  // 保留原来的本地测试地址，但放到所有正式域名之后，避免影响优先级。
-  debugPrint('尝试本地测试配置地址：http://127.0.0.1');
-  if (await fetchConfigFromDomain(
-    'http://127.0.0.1',
-    alreadyValidated: true,
-  )) {
-    return true;
-  }
 
   debugPrint('所有远程配置域名均未能获取配置');
   return false;
@@ -630,12 +626,48 @@ static String replaceSubscriptionDomain(
     );
   }
 
+  // 原有域名规则全部替换完成后，再替换用户参数。
+  replacedUrl = replaceUserVariables(replacedUrl);
 
   return replacedUrl;
 }
 
 
+/// 替换用户参数。
+static String replaceUserVariables(String originalUrl) {
+  String result = originalUrl;
 
+  // 包含用户参数，但没有有效 VIP。
+  debugPrint('用户替换');
+
+ 
+ 
+  /*
+  if (!isVip) {
+    debugPrint('用户替换 不是VIP');
+    final message = userId.isNotEmpty
+        ? '这是付费专属节点，VIP 未开通或已到期，请先开通 VIP。'
+        : '这是专属节点，请先登录再试。';
+
+    onVipRequired?.call(message);
+
+    // 不替换用户参数，避免生成无效订阅地址。
+    return originalUrl;
+  }
+  */
+
+  result = result.replaceAll('{USER_ID}', userId);
+  result = result.replaceAll('{USER_EMAIL}', userEmail);
+  result = result.replaceAll('{INVITE_CODE}', inviteCode);
+  /*一句
+  return originalUrl
+    .replaceAll('{USER_ID}', userId)
+    .replaceAll('{USER_EMAIL}', userEmail)
+    .replaceAll('{INVITE_CODE}', inviteCode);
+  */    
+
+  return result;
+}
 
 
 
@@ -2434,6 +2466,10 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
     _loggedIn = false;
     _user = {};
     _vip = {};
+    //清空用户数据
+    MemberPage.userId = '';
+    MemberPage.userEmail = '';
+    MemberPage.inviteCode = '';
     MemberPage.isVip = false;
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_cookieKey);
@@ -2443,6 +2479,11 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
     // /api/me 已包含 VIP 状态，只需一次请求即可恢复完整会员资料。
     final result = await _request('/api/me');
     _user = _mapOf(result['user']);
+    //设置用户参数值
+    MemberPage.userId = (_user['account_id'] ?? '').toString();
+    MemberPage.userEmail = (_user['email'] ?? '').toString();
+    MemberPage.inviteCode = (_user['invite_code'] ?? '').toString();    
+
     _vip = _mapOf(_user['vip']);
     _loggedIn = true;
     MemberPage.isVip = _vip['vip_active'] == true;

@@ -189,6 +189,21 @@ void logSetFileEnabled(bool on) {
 
 // ---------------------------------------------------------------------- ring
 
+StreamSubscription<LogRecord>? _ringSub;
+
+/// 日志页面默认不收集；用户主动继续时才开始监听。
+bool get ringEnabled => _ringSub != null;
+
+void logSetRingEnabled(bool on) {
+  if (on) {
+    _ringSub ??= Logger.root.onRecord.listen(_toRing);
+  } else {
+    _ringSub?.cancel();
+    _ringSub = null;
+    logRing.clear();
+  }
+}
+
 void _toRing(LogRecord r) => logRing.add(r);
 
 /// Writes the in-memory history to [path], for sharing.
@@ -229,8 +244,7 @@ void logStart() {
     _consoleSub = Logger.root.onRecord.listen(_toConsole);
     _printWhereTheLogsAre();
   }
-  // the ring is never detached — it is the history the page reads
-  Logger.root.onRecord.listen(_toRing);
+  // Ring collection starts only when the user enables it on the logs page.
 }
 
 /// phase 2 — the folders are ready, so the file can be opened

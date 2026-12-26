@@ -85,6 +85,12 @@ static String user_api = '';
   // 本地缓存文件名。
   static const String configCacheFileName = 'config.txt';
 
+  // 首选域名。
+  static const List<String> defaultConfigDomains = [
+    'https://备用域名1.com',
+    'https://备用域名2.com',
+  ];
+
   // 获取本地缓存文件。
   static Future<File> _getConfigCacheFile() async {
     final directory = await getApplicationSupportDirectory();

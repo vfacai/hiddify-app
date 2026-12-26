@@ -2303,12 +2303,10 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
   }
 
   Future<void> _loadProfile() async {
-    final results = await Future.wait([
-      _request('/api/me'),
-      _request('/api/vip/me'),
-    ]);
-    _user = _mapOf(results[0]['user']);
-    _vip = _mapOf(results[1]['vip']);
+    // /api/me 已包含 VIP 状态，只需一次请求即可恢复完整会员资料。
+    final result = await _request('/api/me');
+    _user = _mapOf(result['user']);
+    _vip = _mapOf(_user['vip']);
     _loggedIn = true;
     MemberPage.isVip = _vip['vip_active'] == true;
   }

@@ -5285,7 +5285,14 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
                         await _loadProfile();
                         if (mounted) setState(() => _notice = _t('资料已刷新', 'Profile refreshed.'));
                       } catch (error) {
-                        if (mounted) setState(() => _error = error.toString());
+                        if (error is _MemberSessionExpiredException) {
+                          await _clearSession();
+                          if (mounted) {
+                            setState(() => _error = _t('登录已过期，请重新登录。', 'Your session has expired. Please log in again.'));
+                          }
+                        } else if (mounted) {
+                          setState(() => _error = error.toString());
+                        }
                       } finally {
                         if (mounted) setState(() => _busy = false);
                       }

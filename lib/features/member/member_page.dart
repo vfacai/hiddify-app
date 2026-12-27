@@ -2236,8 +2236,18 @@ class MemberCenterContent extends ConsumerStatefulWidget {
   ConsumerState<MemberCenterContent> createState() => _MemberCenterContentState();
 }
 
+class _MemberSessionExpiredException implements Exception {
+  const _MemberSessionExpiredException();
+
+  @override
+  String toString() => 'Member session expired';
+}
+
 class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with WidgetsBindingObserver {
   static const String _cookieKey = 'member_session_cookie';
+  static const String _profileCacheKey = 'member_profile_cache';
+  static const String _profileRefreshTimeKey = 'member_profile_refresh_time';
+  static const Duration _profileRefreshInterval = Duration(hours: 24);
   static const String _catalogCacheKey = 'member_catalog_cache';
   static const Duration _catalogCacheDuration = Duration(hours: 1);
 
@@ -2462,6 +2472,10 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
         }
       }
 
+      if (path == '/api/me' && response.statusCode == 401) {
+        throw const _MemberSessionExpiredException();
+      }
+
       if (response.statusCode < 200 ||
           response.statusCode >= 300 ||
           data['success'] == false) {
@@ -2477,12 +2491,47 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
     try {
       final prefs = await SharedPreferences.getInstance();
       _cookie = prefs.getString(_cookieKey) ?? '';
+
       if (_cookie.isNotEmpty) {
-        await _loadProfile();
+        // 先恢复本地资料，避免每次启动都请求会员接口。
+        final cachedProfile = prefs.getString(_profileCacheKey);
+        if (cachedProfile != null && cachedProfile.isNotEmpty) {
+          try {
+            final cachedData = _mapOf(jsonDecode(cachedProfile));
+            final cachedUser = _mapOf(cachedData['user']);
+            if (cachedUser.isNotEmpty) {
+              _applyProfile(cachedUser);
+            }
+          } catch (error) {
+            debugPrint('读取本地会员资料缓存失败：$error');
+          }
+        }
+
+        final lastRefreshTime = prefs.getInt(_profileRefreshTimeKey) ?? 0;
+        final refreshDue = lastRefreshTime <= 0 ||
+            DateTime.now().difference(
+                  DateTime.fromMillisecondsSinceEpoch(lastRefreshTime),
+                ) >=
+                _profileRefreshInterval;
+
+        // 没有本地资料（旧版本升级）或缓存已超过 24 小时，才刷新一次。
+        if (!_loggedIn || refreshDue) {
+          try {
+            await _loadProfile();
+          } on _MemberSessionExpiredException {
+            // 后端明确确认会话失效，才清除本地登录状态。
+            await _clearSession();
+          } catch (error) {
+            // 网络异常、超时或服务器故障不应导致用户被强制退出。
+            debugPrint('启动时刷新会员资料失败，保留本地登录状态：$error');
+          }
+        }
       }
-    } catch (_) {
-      await _clearSession();
+    } catch (error) {
+      // 本地存储读取异常也不主动删除已有会话凭证。
+      debugPrint('恢复本地会员登录状态失败：$error');
     }
+
     // 购买并注册模式需要在注册页面展示套餐；套餐目录有本地缓存。
     if (MemberPage.purchaseRegistrationMode && !_loggedIn) {
       await _loadCatalog();
@@ -2503,20 +2552,42 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
     MemberPage.isVip = false;
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_cookieKey);
+    await prefs.remove(_profileCacheKey);
+    await prefs.remove(_profileRefreshTimeKey);
+  }
+
+  // 将会员资料同步到页面状态和 App 内共享的会员参数。
+  void _applyProfile(Map<String, dynamic> user) {
+    _user = user;
+    _vip = _mapOf(_user['vip']);
+    _loggedIn = true;
+
+    MemberPage.userId = (_user['account_id'] ?? '').toString();
+    MemberPage.userEmail = (_user['email'] ?? '').toString();
+    MemberPage.inviteCode = (_user['invite_code'] ?? '').toString();
+    MemberPage.isVip = _vip['vip_active'] == true;
   }
 
   Future<void> _loadProfile() async {
     // /api/me 已包含 VIP 状态，只需一次请求即可恢复完整会员资料。
     final result = await _request('/api/me');
-    _user = _mapOf(result['user']);
-    //设置用户参数值
-    MemberPage.userId = (_user['account_id'] ?? '').toString();
-    MemberPage.userEmail = (_user['email'] ?? '').toString();
-    MemberPage.inviteCode = (_user['invite_code'] ?? '').toString();    
+    final user = _mapOf(result['user']);
+    if (user.isEmpty) {
+      throw Exception(_t('服务器未返回有效的会员资料。', 'The server returned an invalid member profile.'));
+    }
 
-    _vip = _mapOf(_user['vip']);
-    _loggedIn = true;
-    MemberPage.isVip = _vip['vip_active'] == true;
+    _applyProfile(user);
+
+    // 只有成功取得最新资料后才更新时间，失败时下次启动仍会重试。
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _profileCacheKey,
+      jsonEncode({'user': _user}),
+    );
+    await prefs.setInt(
+      _profileRefreshTimeKey,
+      DateTime.now().millisecondsSinceEpoch,
+    );
   }
 
   // 本地输入校验统一使用浮动提示，不触发任何后端请求。

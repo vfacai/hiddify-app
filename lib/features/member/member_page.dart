@@ -21,11 +21,13 @@ import 'package:hiddify/hiddifycore/hiddify_core_service_provider.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:dio/dio.dart' show ResponseType;
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:gap/gap.dart';
 import 'package:go_router/go_router.dart';
+import 'package:hiddify/core/router/go_router/go_router_notifier.dart';
 import 'package:hiddify/core/router/go_router/helper/active_breakpoint_notifier.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:hiddify/features/connection/model/connection_status.dart';
@@ -636,20 +638,18 @@ static String replaceSubscriptionDomain(
 
 
 /// 替换用户参数。
-/// 替换用户参数。
 static String replaceUserVariables(String originalUrl) {
   String result = originalUrl;
 
   // 不是 VIP 就弹出提示。
   if (!isVip && !_vipPromptShowing) {
-    final context = appScaffoldMessengerKey.currentState?.context;
-
+    final context = rootNavKey.currentState?.overlay?.context;
     if (context != null) {
       _vipPromptShowing = true;
-
       unawaited(
         showDialog<void>(
           context: context,
+          useRootNavigator: true,
           builder: (dialogContext) => AlertDialog(
             title: const Text('VIP 会员专属'),
             content: const Text('该配置仅限 VIP 会员使用，请开通 VIP 后再使用。'),
@@ -665,6 +665,7 @@ static String replaceUserVariables(String originalUrl) {
         }),
       );
     }
+    
   }
 
   // 原有用户参数替换逻辑保持不变。

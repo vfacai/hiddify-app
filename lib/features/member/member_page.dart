@@ -58,6 +58,8 @@ class MemberPage {
   static Widget startupGate({required Widget child}) {
     return MemberStartupGate(child: child);
   }
+  //防重复弹窗的开关
+  static bool _vipPromptShowing = false;
 
 // ============================================================
 // 远程配置模块
@@ -634,6 +636,45 @@ static String replaceSubscriptionDomain(
 
 
 /// 替换用户参数。
+/// 替换用户参数。
+static String replaceUserVariables(String originalUrl) {
+  String result = originalUrl;
+
+  // 不是 VIP 就弹出提示。
+  if (!isVip && !_vipPromptShowing) {
+    final context = appScaffoldMessengerKey.currentState?.context;
+
+    if (context != null) {
+      _vipPromptShowing = true;
+
+      unawaited(
+        showDialog<void>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('VIP 会员专属'),
+            content: const Text('该配置仅限 VIP 会员使用，请开通 VIP 后再使用。'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('确定'),
+              ),
+            ],
+          ),
+        ).whenComplete(() {
+          _vipPromptShowing = false;
+        }),
+      );
+    }
+  }
+
+  // 原有用户参数替换逻辑保持不变。
+  result = result.replaceAll('{USER_ID}', userId);
+  result = result.replaceAll('{USER_EMAIL}', userEmail);
+  result = result.replaceAll('{INVITE_CODE}', inviteCode);
+
+  return result;
+}
+/*
 static String replaceUserVariables(String originalUrl) {
   String result = originalUrl;
 
@@ -668,7 +709,7 @@ static String replaceUserVariables(String originalUrl) {
 
   return result;
 }
-
+*/
 
 
 

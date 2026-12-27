@@ -597,9 +597,9 @@ static void parseRemoteConfig(
 // 不修改原始保存的订阅地址
 // ============================================================
 
-static String replaceSubscriptionDomain(
+static Future<String> replaceSubscriptionDomain(
   String originalUrl,
-) {
+) async {
 
   if (originalUrl.isEmpty || domainReplacementRules.isEmpty) {
     return originalUrl;
@@ -631,88 +631,76 @@ static String replaceSubscriptionDomain(
   }
 
   // 原有域名规则全部替换完成后，再替换用户参数。
-  replacedUrl = replaceUserVariables(replacedUrl);
+  //replacedUrl = replaceUserVariables(replacedUrl);
+  replacedUrl = await replaceUserVariables(replacedUrl);
 
   return replacedUrl;
 }
 
 
 /// 替换用户参数。
-static String replaceUserVariables(String originalUrl) {
-  String result = originalUrl;
+static Future<String> replaceUserVariables(String originalUrl) async {
+  // 先判断原 URL 是否包含用户参数。
+  final hasUserVariables =
+      originalUrl.contains('{VIP}') ||
+      originalUrl.contains('{USER_ID}') ||
+      originalUrl.contains('{USER_EMAIL}') ||
+      originalUrl.contains('{INVITE_CODE}');
 
-  // 不是 VIP 就弹出提示。
-  if (!isVip && !_vipPromptShowing) {
+
+  // 包含用户参数且不是 VIP，就等待用户确认。
+  if (hasUserVariables && !isVip) {
     final context = rootNavKey.currentState?.overlay?.context;
+
     if (context != null) {
       _vipPromptShowing = true;
-      unawaited(
-        showDialog<void>(
+
+      try {
+        await showDialog<void>(
           context: context,
           useRootNavigator: true,
-          builder: (dialogContext) => AlertDialog(
-            title: const Text('VIP 会员专属'),
-            content: const Text('该配置仅限 VIP 会员使用，请开通 VIP 后再使用。'),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
-                child: const Text('确定'),
+          barrierDismissible: false,
+          builder: (dialogContext) {
+            final isChinese = Localizations.localeOf(dialogContext)
+                  .languageCode == 'zh';
+
+            return AlertDialog(
+              title: Text(
+                isChinese ? 'VIP 专属配置' : 'VIP Exclusive Configuration',
               ),
-            ],
-          ),
-        ).whenComplete(() {
-          _vipPromptShowing = false;
-        }),
-      );
+              content: Text(
+                isChinese
+                    ? '该配置仅限 VIP 会员使用，请开通 VIP 后再使用。'
+                    : 'This configuration is available to VIP members only. Please upgrade to VIP to use it.',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: Text(isChinese ? '确定' : 'OK'),
+                ),
+              ],
+            );
+          },
+
+
+        );
+      } finally {
+        _vipPromptShowing = false;
+      }
     }
-    
+
+    return '';
   }
 
-  // 原有用户参数替换逻辑保持不变。
-  result = result.replaceAll('{USER_ID}', userId);
-  result = result.replaceAll('{USER_EMAIL}', userEmail);
-  result = result.replaceAll('{INVITE_CODE}', inviteCode);
-
-  return result;
-}
-/*
-static String replaceUserVariables(String originalUrl) {
+  // VIP 正常替换用户参数。
   String result = originalUrl;
-
-  // 包含用户参数，但没有有效 VIP。
-  debugPrint('用户替换');
-
- 
- 
-  /*
-  if (!isVip) {
-    debugPrint('用户替换 不是VIP');
-    final message = userId.isNotEmpty
-        ? '这是付费专属节点，VIP 未开通或已到期，请先开通 VIP。'
-        : '这是专属节点，请先登录再试。';
-
-    onVipRequired?.call(message);
-
-    // 不替换用户参数，避免生成无效订阅地址。
-    return originalUrl;
-  }
-  */
-
+  result = result.replaceAll('{VIP}', '');
   result = result.replaceAll('{USER_ID}', userId);
   result = result.replaceAll('{USER_EMAIL}', userEmail);
   result = result.replaceAll('{INVITE_CODE}', inviteCode);
-  /*一句
-  return originalUrl
-    .replaceAll('{USER_ID}', userId)
-    .replaceAll('{USER_EMAIL}', userEmail)
-    .replaceAll('{INVITE_CODE}', inviteCode);
-  */    
 
   return result;
 }
-*/
-
-
 
 
 
@@ -766,7 +754,7 @@ static Future<bool> addAutoFreeProfile(WidgetRef ref) async {
   try {
     // 获取远程免费配置列表；只替换实际请求地址，不改动保存的原始链接。
     final response = await httpClient.get(
-      replaceSubscriptionDomain(sourceUrl),
+      await replaceSubscriptionDomain(sourceUrl),
     );
 
     if (response.statusCode != 200) {

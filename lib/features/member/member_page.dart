@@ -50,6 +50,35 @@ class MemberPage {
   // 后续接入真实会员系统时，只需要将这里替换为实际 VIP 状态。
   static bool isVip = false;
 
+  // 当前设备是否存在有效的本地登录会话状态。
+  static bool isLoggedIn = false;
+
+  // 打开付费配置时恢复本地登录状态，避免重启 App 后尚未进入个人中心就被误判为未登录。
+  static Future<void> restoreCachedMemberStatus() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final cookie = prefs.getString('member_session_cookie') ?? '';
+      isLoggedIn = cookie.isNotEmpty;
+      isVip = false;
+
+      if (!isLoggedIn) return;
+
+      final cachedProfile = prefs.getString('member_profile_cache');
+      if (cachedProfile == null || cachedProfile.isEmpty) return;
+
+      final decoded = jsonDecode(cachedProfile);
+      if (decoded is! Map) return;
+      final user = decoded['user'];
+      if (user is! Map) return;
+      final vip = user['vip'];
+      if (vip is Map) {
+        isVip = vip['vip_active'] == true;
+      }
+    } catch (error) {
+      debugPrint('恢复付费配置权限状态失败：$error');
+    }
+  }
+
   // 注册模式：false = A 普通邮箱注册；true = B 购买并注册。
   // 切换此变量即可改变 App 注册流程，不需要修改后端接口。
   static bool purchaseRegistrationMode = false;
@@ -1553,12 +1582,17 @@ class ConnectionDuration extends HookConsumerWidget {
 class _ManualProfileItem {
   final FreeProfile? subscription;
   final Map<String, dynamic>? singleNode;
+  final bool loginFree;
 
-  const _ManualProfileItem.subscription(this.subscription)
-      : singleNode = null;
+  const _ManualProfileItem.subscription(
+    this.subscription, {
+    this.loginFree = false,
+  }) : singleNode = null;
 
-  const _ManualProfileItem.singleNode(this.singleNode)
-      : subscription = null;
+  const _ManualProfileItem.singleNode(
+    this.singleNode, {
+    this.loginFree = false,
+  }) : subscription = null;
 
   bool get isSingleNode => singleNode != null;
 }
@@ -1588,6 +1622,27 @@ class _ManualFreeProfilesSheetState
     _loadProfiles();
   }
 
+  // 关键词在任意语言标签中出现，即表示登录后可免费使用。
+  bool _containsLoginFreeKeyword(dynamic value) {
+    const keywords = ['登录', '可用', '免费', '试用'];
+
+    if (value is String) {
+      return keywords.any((keyword) => value.contains(keyword));
+    }
+    if (value is Map) {
+      return value.values.any(_containsLoginFreeKeyword);
+    }
+    if (value is Iterable) {
+      return value.any(_containsLoginFreeKeyword);
+    }
+    return false;
+  }
+
+  // 根据登录状态、配置权限判断是否显示锁图标。
+  bool _isProfileLocked(bool loginFree) {
+    return !MemberPage.isLoggedIn || (!loginFree && !MemberPage.isVip);
+  }
+
   // 下载并解析远程 JSON，兼容订阅和 sing-box 单节点。
   Future<void> _loadProfiles() async {
     if (mounted) {
@@ -1598,6 +1653,9 @@ class _ManualFreeProfilesSheetState
     }
 
     try {
+      // 先恢复本地会话和 VIP 状态，保证重启 App 后权限判断正确。
+      await MemberPage.restoreCachedMemberStatus();
+
       final url = MemberPage.manualPaidProfilesUrl;
       final response = await ref
           .read(httpClientProvider)
@@ -1661,7 +1719,10 @@ class _ManualFreeProfilesSheetState
           if (profile.region.contains(region.name) ||
               profile.region.isEmpty) {
             loadedProfiles.add(
-              _ManualProfileItem.subscription(profile),
+              _ManualProfileItem.subscription(
+                profile,
+                loginFree: _containsLoginFreeKeyword(item['tags']),
+              ),
             );
           }
           continue;
@@ -1678,8 +1739,16 @@ class _ManualFreeProfilesSheetState
           );
 
           if (hasTag) {
+            final nodeTag = rawOutbounds
+                .whereType<Map>()
+                .map((outbound) => outbound['tag']?.toString().trim() ?? '')
+                .firstWhere((tag) => tag.isNotEmpty, orElse: () => '');
+
             loadedProfiles.add(
-              _ManualProfileItem.singleNode(item),
+              _ManualProfileItem.singleNode(
+                item,
+                loginFree: _containsLoginFreeKeyword(nodeTag),
+              ),
             );
           }
         }
@@ -1791,6 +1860,30 @@ class _ManualFreeProfilesSheetState
     );
   }
 
+  // 登录可用配置未登录时显示提示，不执行配置添加。
+  Future<void> _showLoginRequiredMessage() async {
+    final isChinese =
+        ref.read(localePreferencesProvider).name.startsWith('zh');
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(isChinese ? '请先登录' : 'Login required'),
+        content: Text(
+          isChinese
+              ? '请先登录会员账号，然后再使用此配置。'
+              : 'Please log in to your account before using this profile.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(isChinese ? '知道了' : 'OK'),
+          ),
+        ],
+      ),
+    );
+  }
+
   // 未开通 VIP 时显示提示，不执行配置添加。
   Future<void> _showVipRequiredMessage() async {
     final isChinese =
@@ -1815,9 +1908,16 @@ class _ManualFreeProfilesSheetState
     );
   }
 
-  // 统一处理付费配置点击：非 VIP 只提示，VIP 才执行原添加流程。
-  void _handlePaidProfileTap(Future<void> Function() addProfile) {
-    if (!MemberPage.isVip) {
+  // 统一处理付费配置点击：先检查登录；登录可用项目不要求 VIP，其余仍要求 VIP。
+  void _handlePaidProfileTap({
+    required bool loginFree,
+    required Future<void> Function() addProfile,
+  }) {
+    if (!MemberPage.isLoggedIn) {
+      _showLoginRequiredMessage();
+      return;
+    }
+    if (!loginFree && !MemberPage.isVip) {
       _showVipRequiredMessage();
       return;
     }
@@ -1825,7 +1925,10 @@ class _ManualFreeProfilesSheetState
   }
 
   // 订阅卡片沿用原 FreeBtn 的样式和点击逻辑，并增加远程图标。
-  Widget _buildSubscriptionCard(FreeProfile profile) {
+  Widget _buildSubscriptionCard(
+    FreeProfile profile, {
+    required bool loginFree,
+  }) {
     final locale = ref.watch(localePreferencesProvider);
     final isFa = locale.name == AppLocale.fa.name;
     final title = isFa ? profile.title.fa : profile.title.en;
@@ -1837,7 +1940,8 @@ class _ManualFreeProfilesSheetState
       borderRadius: BorderRadius.circular(18),
       child: InkWell(
         onTap: () => _handlePaidProfileTap(
-          () => _addSubscriptionProfile(profile),
+          loginFree: loginFree,
+          addProfile: () => _addSubscriptionProfile(profile),
         ),
         borderRadius: BorderRadius.circular(18),
         child: Container(
@@ -1889,8 +1993,8 @@ class _ManualFreeProfilesSheetState
                       Icon(Icons.content_cut, size: 13, color: theme.colorScheme.primary),
                   ],
                 ),
-              // 未开通 VIP 时，在卡片右侧显示锁图标。
-              if (!MemberPage.isVip)
+              // 未满足当前配置权限时，在卡片右侧显示锁图标。
+              if (_isProfileLocked(loginFree))
                 Padding(
                   padding: const EdgeInsets.only(left: 8),
                   child: Icon(
@@ -2193,7 +2297,10 @@ class _ManualFreeProfilesSheetState
 
                         // 订阅项目使用自定义卡片，支持标题中的远程图标。
                         if (item.subscription != null) {
-                          return _buildSubscriptionCard(item.subscription!);
+                          return _buildSubscriptionCard(
+                            item.subscription!,
+                            loginFree: item.loginFree,
+                          );
                         }
 
                         // 单节点显示 tag 名称，点击后走 addConfig。
@@ -2203,7 +2310,8 @@ class _ManualFreeProfilesSheetState
                           clipBehavior: Clip.antiAlias,
                           child: InkWell(
                             onTap: () => _handlePaidProfileTap(
-                              () => _addSingleNode(node),
+                              loginFree: item.loginFree,
+                              addProfile: () => _addSingleNode(node),
                             ),
                             child: Padding(
                               padding: const EdgeInsets.symmetric(
@@ -2241,8 +2349,8 @@ class _ManualFreeProfilesSheetState
                                       ],
                                     ),
                                   ),
-                                  // 未开通 VIP 时，在卡片右侧显示锁图标。
-                                  if (!MemberPage.isVip)
+                                  // 未满足当前配置权限时，在卡片右侧显示锁图标。
+                                  if (_isProfileLocked(item.loginFree))
                                     Padding(
                                       padding: const EdgeInsets.only(left: 8),
                                       child: Icon(
@@ -2598,6 +2706,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
   Future<void> _clearSession() async {
     _cookie = '';
     _loggedIn = false;
+    MemberPage.isLoggedIn = false;
     _user = {};
     _vip = {};
     //清空用户数据
@@ -2616,6 +2725,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
     _user = user;
     _vip = _mapOf(_user['vip']);
     _loggedIn = true;
+    MemberPage.isLoggedIn = true;
 
     MemberPage.userId = (_user['account_id'] ?? '').toString();
     MemberPage.userEmail = (_user['email'] ?? '').toString();

@@ -3771,7 +3771,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
                   children: [
                     Expanded(
                       child: Text(
-                        _t('网站导航', 'Website Navigation'),
+                        _t('热门网站导航', 'Popular Websites'),
                         style: theme.textTheme.titleLarge,
                       ),
                     ),
@@ -3886,7 +3886,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      _t('常用网站与热门网站', 'Popular & Useful Websites'),
+                      _t('常用热门网站', 'Popular & Useful Websites'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(

@@ -3744,111 +3744,183 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
     );
   }
 
-  // 弹出远程网站导航列表。
+  // 使用居中对话框展示远程网站导航，避免与套餐和支付方式的底部菜单样式重复。
   Future<void> _showWebsiteNavigation() async {
     final items = MemberPage.websiteNavigation;
     if (items.isEmpty) return;
 
-    await showModalBottomSheet<void>(
+    await showDialog<void>(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (sheetContext) {
-        final theme = Theme.of(sheetContext);
+      barrierDismissible: true,
+      builder: (dialogContext) {
+        final theme = Theme.of(dialogContext);
+        final colors = theme.colorScheme;
+        final screenSize = MediaQuery.sizeOf(dialogContext);
         final visibleItems = items.where((item) {
           final zh = item['zh_title']?.trim() ?? '';
           final en = item['en_title']?.trim() ?? '';
           return _isChinese ? zh.isNotEmpty : en.isNotEmpty;
         }).toList();
 
-        return FractionallySizedBox(
-          heightFactor: 0.82,
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 14, 12, 12),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        _t('热门网站导航', 'Popular Websites'),
-                        style: theme.textTheme.titleLarge,
+        return Dialog(
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 24,
+            vertical: 24,
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: SizedBox(
+            width: math.min(screenSize.width - 48, 560),
+            height: math.min(screenSize.height * 0.76, 640),
+            child: Column(
+              children: [
+                Container(
+                  padding: const EdgeInsets.fromLTRB(20, 18, 12, 16),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        colors.primaryContainer.withValues(alpha: 0.72),
+                        colors.surface,
+                      ],
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: colors.primary.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Icon(
+                          Icons.explore_rounded,
+                          color: colors.primary,
+                          size: 25,
+                        ),
                       ),
-                    ),
-                    IconButton(
-                      tooltip: _t('关闭', 'Close'),
-                      onPressed: () => Navigator.pop(sheetContext),
-                      icon: const Icon(Icons.close_rounded),
-                    ),
-                  ],
-                ),
-              ),
-              const Divider(height: 1),
-              Expanded(
-                child: visibleItems.isEmpty
-                    ? Center(
-                        child: Text(_t('暂无可用网站', 'No websites available')),
-                      )
-                    : ListView.builder(
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
-                        itemCount: visibleItems.length,
-                        itemBuilder: (context, index) {
-                          final item = visibleItems[index];
-                          final title = _websiteTitle(item);
-                          if (title == null || title.isEmpty) {
-                            return const SizedBox.shrink();
-                          }
-
-                          final url = item['url']?.trim() ?? '';
-                          final image = item['img']?.trim() ?? '';
-
-                          // 没有 url 的项目作为分类标题。
-                          if (url.isEmpty) {
-                            return Padding(
-                              padding: const EdgeInsets.only(
-                                top: 14,
-                                bottom: 6,
+                      const SizedBox(width: 13),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _t('热门网站导航', 'Popular Websites'),
+                              style: theme.textTheme.titleLarge?.copyWith(
+                                fontWeight: FontWeight.w700,
                               ),
-                              child: Row(
-                                children: [
-                                  _websiteIcon(image, size: 22),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Text(
-                                      title,
-                                      style: theme.textTheme.titleMedium
-                                          ?.copyWith(
-                                        fontWeight: FontWeight.w700,
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              _t('精选网站，快速访问', 'Quick access to useful websites'),
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: _t('关闭', 'Close'),
+                        onPressed: () => Navigator.pop(dialogContext),
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+                    ],
+                  ),
+                ),
+                Divider(height: 1, color: colors.outlineVariant),
+                Expanded(
+                  child: visibleItems.isEmpty
+                      ? Center(
+                          child: Text(_t('暂无可用网站', 'No websites available')),
+                        )
+                      : ListView.builder(
+                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 18),
+                          itemCount: visibleItems.length,
+                          itemBuilder: (context, index) {
+                            final item = visibleItems[index];
+                            final title = _websiteTitle(item);
+                            if (title == null || title.isEmpty) {
+                              return const SizedBox.shrink();
+                            }
+
+                            final url = item['url']?.trim() ?? '';
+                            final image = item['img']?.trim() ?? '';
+
+                            // 没有 url 的项目作为分类标题。
+                            if (url.isEmpty) {
+                              return Padding(
+                                padding: const EdgeInsets.only(
+                                  left: 4,
+                                  top: 16,
+                                  bottom: 7,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.grid_view_rounded,
+                                      size: 18,
+                                      color: colors.primary,
+                                    ),
+                                    const SizedBox(width: 9),
+                                    Expanded(
+                                      child: Text(
+                                        title,
+                                        style: theme.textTheme.titleSmall
+                                            ?.copyWith(
+                                          fontWeight: FontWeight.w700,
+                                          color: colors.primary,
+                                        ),
                                       ),
                                     ),
+                                  ],
+                                ),
+                              );
+                            }
+
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 5),
+                              child: Material(
+                                color: colors.surfaceContainerLow,
+                                borderRadius: BorderRadius.circular(13),
+                                child: ListTile(
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(13),
                                   ),
-                                ],
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                  ),
+                                  leading: SizedBox(
+                                    width: 38,
+                                    height: 38,
+                                    child: Center(
+                                      child: _websiteIcon(image, size: 28),
+                                    ),
+                                  ),
+                                  title: Text(
+                                    title,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  trailing: Icon(
+                                    Icons.open_in_new_rounded,
+                                    size: 18,
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                                  onTap: () {
+                                    Navigator.pop(dialogContext);
+                                    _openUrl(url);
+                                  },
+                                ),
                               ),
                             );
-                          }
-
-                          return ListTile(
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 4,
-                            ),
-                            leading: SizedBox(
-                              width: 36,
-                              height: 36,
-                              child: Center(
-                                child: _websiteIcon(image, size: 28),
-                              ),
-                            ),
-                            title: Text(title),
-                            trailing: const Icon(
-                              Icons.open_in_new_rounded,
-                              size: 19,
-                            ),
-                            onTap: () => _openUrl(url),
-                          );
-                        },
-                      ),
-              ),
-            ],
+                          },
+                        ),
+                ),
+              ],
+            ),
           ),
         );
       },
@@ -3871,7 +3943,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
           ),
           child: Row(
             children: [
-              Icon(Icons.language_rounded, size: 18, color: colors.primary),
+              Icon(Icons.explore_rounded, size: 19, color: colors.primary),
               const SizedBox(width: 9),
               Expanded(
                 child: Column(

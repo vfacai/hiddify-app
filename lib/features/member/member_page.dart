@@ -3663,7 +3663,8 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
         ),
         const SizedBox(height: 12),
         Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+          // ListView 的子项在垂直方向是无界约束，不能使用 stretch 拉伸高度。
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             benefit(Icons.bolt_rounded, _t('VIP 专属节点', 'VIP Nodes'),
                 _t('会员专享线路', 'Member access')),

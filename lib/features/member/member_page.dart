@@ -1998,7 +1998,9 @@ class _ManualFreeProfilesSheetState
                 Padding(
                   padding: const EdgeInsets.only(left: 8),
                   child: Icon(
-                    Icons.lock_outline,
+                    !MemberPage.isLoggedIn && loginFree
+                        ? Icons.lock_open
+                        : Icons.lock_outline,
                     size: 20,
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -2354,7 +2356,9 @@ class _ManualFreeProfilesSheetState
                                     Padding(
                                       padding: const EdgeInsets.only(left: 8),
                                       child: Icon(
-                                        Icons.lock_outline,
+                                        !MemberPage.isLoggedIn && item.loginFree
+                                            ? Icons.lock_open
+                                            : Icons.lock_outline,
                                         size: 20,
                                         color: theme.colorScheme.onSurfaceVariant,
                                       ),

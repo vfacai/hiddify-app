@@ -52,7 +52,7 @@ class MemberPage {
 
   // 注册模式：false = A 普通邮箱注册；true = B 购买并注册。
   // 切换此变量即可改变 App 注册流程，不需要修改后端接口。
-  static const bool purchaseRegistrationMode = false;
+  static bool purchaseRegistrationMode = false;
   //日志显示或者隐藏
   static bool showLogs = false;
 
@@ -557,6 +557,16 @@ static void parseRemoteConfig(
       .firstWhere((value) => value.isNotEmpty, orElse: () => '')
       .toLowerCase();
   showLogs = logsValue == 'true';
+
+
+  // 解析注册模式，未配置时默认使用 A 普通邮箱注册。
+  final registrationModeValue = configContent
+      .split(RegExp(r'\r?\n'))
+      .map((line) => readConfigValue(line, 'purchaseRegistrationMode'))
+      .firstWhere((value) => value.isNotEmpty, orElse: () => '')
+      .toLowerCase();
+
+  purchaseRegistrationMode = registrationModeValue == 'true';
 
   // 解析 website：每个花括号代表一个分类标题或网站项目。
   final websiteConfig = getConfigSection(configContent, 'website');
@@ -3629,7 +3639,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
                         color: colors.primary, size: 25),
                   ),
                   const SizedBox(width: 11),
-                  Text('HiYaVPN 会员中心',
+                  Text(_t('HiYaVPN 会员中心', 'HiYaVPN Member Center'),
                       style: theme.textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w800,
                         letterSpacing: 0.3,

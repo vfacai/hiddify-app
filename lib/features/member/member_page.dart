@@ -5547,20 +5547,27 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
       );
     });
     if (_orderType == 'registration') {
-      await _showRegistrationSuccessDialog(accountId, orderNo);
+      await _showRegistrationSuccessDialog(
+        accountId,
+        orderNo,
+        recordRegistration: false,
+      );
     }
   }
 
   // 注册订单付款成功后展示账号信息；同一订单只弹出一次。
   Future<void> _showRegistrationSuccessDialog(
     String accountId,
-    String orderNo,
-  ) async {
+    String orderNo, {
+    bool recordRegistration = true,
+  }) async {
     if (accountId.trim().isEmpty ||
         (orderNo.isNotEmpty && _successDialogOrderNo == orderNo)) {
       return;
     }
-    await _recordSuccessfulRegistration(orderNo: orderNo);
+    if (recordRegistration) {
+      await _recordSuccessfulRegistration(orderNo: orderNo);
+    }
     if (orderNo.isNotEmpty) _successDialogOrderNo = orderNo;
 
     await showDialog<void>(

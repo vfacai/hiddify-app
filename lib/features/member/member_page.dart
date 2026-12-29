@@ -3874,11 +3874,26 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
               Icon(Icons.language_rounded, size: 18, color: colors.primary),
               const SizedBox(width: 9),
               Expanded(
-                child: Text(
-                  _t('网站导航', 'Website Navigation'),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w600),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _t('网站导航', 'Website Navigation'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      _t('常用网站与热门网站', 'Popular & Useful Websites'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
+                    ),
+                  ],
                 ),
               ),
               Icon(

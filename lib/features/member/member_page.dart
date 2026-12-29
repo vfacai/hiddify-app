@@ -87,7 +87,7 @@ class MemberPage {
   }
 
   // config.txt 本地缓存有效期（小时），可按需要修改。
-  static const int configCacheHours = 10;
+  static const int configCacheHours = 0;
 
   // 本地缓存文件名。
   static const String configCacheFileName = 'config.txt';
@@ -231,7 +231,12 @@ static List<String> domainReplacementRules = [];
 // 缓存本次应用启动的初始化任务，避免启动组件重建时重复请求远程配置。
 static Future<bool>? _remoteConfigFuture;
 
-static Future<bool> fetchRemoteConfig() {
+static Future<bool> fetchRemoteConfig({bool forceRefresh = false}) {
+  // 手动刷新时清除任务缓存，重新执行远程配置获取。
+  if (forceRefresh) {
+    _remoteConfigFuture = null;
+  }
+
   return _remoteConfigFuture ??= _fetchRemoteConfig();
 }
 
@@ -542,6 +547,15 @@ static void parseRemoteConfig(
     _memberCenterVisibilityController.add(showMemberCenter);
   }
 
+  // 解析日志显示开关，未配置时默认隐藏。
+  final logsValue = configContent
+      .split(RegExp(r'\r?\n'))
+      .map((line) => readConfigValue(line, 'showLogs'))
+      .firstWhere((value) => value.isNotEmpty, orElse: () => '')
+      .toLowerCase();
+  showLogs = logsValue == 'true';  
+
+
   // 解析 peizi：订阅链接及其他配置。
   final profileConfig = getConfigSection(
     configContent,
@@ -558,7 +572,7 @@ static void parseRemoteConfig(
 
     if (configName == '_autoFreeProfilesUrl') {
       autoProfilesUrl = configValue;
-    } else if (configName == '_url') {
+    } else if (configName == 'manualProfileUrl') {
       manualProfileUrl = configValue;
     } else if (configName == 'manualPaidProfilesUrl') {
       manualPaidProfilesUrl = configValue;      
@@ -744,7 +758,7 @@ static Future<bool> addAutoFreeProfile(WidgetRef ref) async {
   final sourceUrl = autoProfilesUrl.trim();
   debugPrint('自动添加配置链接'+sourceUrl);
   if (sourceUrl.isEmpty) {
-    throw StateError('远程自动免费配置地址尚未设置');
+    throw StateError('自动免费配置地址尚未设置');
   }
 
   final httpClient = ref.read(httpClientProvider);
@@ -934,8 +948,8 @@ static Future<bool> initializeAndAddAutoFreeProfile(
   final errorMessage = failure is TimeoutException
       ? (isChinese ? '自动获取免费配置超时。' : 'Automatic profile setup timed out.')
       : (isChinese
-          ? '自动添加免费配置失败'
-          : 'Failed to add a free profile automatically');
+          ? '请手动添加配置，即将打开配置添加选项。'
+          : 'Please add a profile manually. The profile options will open shortly.');          
 
   ref.read(inAppNotificationControllerProvider).showErrorToast(errorMessage);
 
@@ -2566,6 +2580,10 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
     MemberPage.userEmail = (_user['email'] ?? '').toString();
     MemberPage.inviteCode = (_user['invite_code'] ?? '').toString();
     MemberPage.isVip = _vip['vip_active'] == true;
+
+    MemberPage.autoProfilesUrl = Uri.parse(MemberPage.autoProfilesUrl).replace(queryParameters: {...Uri.parse(MemberPage.autoProfilesUrl).queryParameters, 'id': MemberPage.userId}).toString();
+    MemberPage.manualProfileUrl = Uri.parse(MemberPage.manualProfileUrl).replace(queryParameters: {...Uri.parse(MemberPage.manualProfileUrl).queryParameters, 'id': MemberPage.userId}).toString();
+    MemberPage.manualPaidProfilesUrl = Uri.parse(MemberPage.manualPaidProfilesUrl).replace(queryParameters: {...Uri.parse(MemberPage.manualPaidProfilesUrl).queryParameters, 'id': MemberPage.userId}).toString();
   }
 
   Future<void> _loadProfile() async {
@@ -3933,7 +3951,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
                               ? null
                               : () => _copy((_user['invite_code'] ?? accountId).toString()),
                           icon: const Icon(Icons.copy_rounded, size: 18),
-                          label: Text(_t('复制 ID', 'Copy ID')),
+                          label: Text(_t('复制邀请码', 'Copy Code')),
                         ),
                       ),
                     ],
@@ -5282,6 +5300,14 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
                   : () async {
                       setState(() => _busy = true);
                       try {
+                        //远程配置失败时，不影响会员资料刷新
+                        try {
+                          await MemberPage.fetchRemoteConfig(forceRefresh: true);
+                        } catch (error) {
+                          debugPrint('手动更新远程配置失败');
+                        }
+                        
+
                         await _loadProfile();
                         if (mounted) setState(() => _notice = _t('资料已刷新', 'Profile refreshed.'));
                       } catch (error) {

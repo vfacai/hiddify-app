@@ -4054,7 +4054,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
                         _t('邀请奖励天数', 'Reward days'),
                         (_user['total_reward_days'] ?? 0).toString()),
                     ),
-                    if (MemberPage.websiteNavigation.isNotEmpty)
+                    if (MemberPage.websiteNavigation.any((item) => _websiteTitle(item) != null))
                       _buildWebsiteNavigationEntry(itemWidth),
                   ],
                 );

@@ -56,6 +56,9 @@ class MemberPage {
   //日志显示或者隐藏
   static bool showLogs = false;
 
+  // 远程网站导航数据。
+  static List<Map<String, String>> websiteNavigation = [];
+
   // 启动时调用：远程配置成功才显示原版 Hiddify 页面。
   static Widget startupGate({required Widget child}) {
     return MemberStartupGate(child: child);
@@ -181,7 +184,7 @@ class MemberPage {
   // 判断解码后的内容是否像有效的远程配置。
   static bool isValidConfigContent(String content) {
     return RegExp(
-      r'<(peizi|yumin)>|show_member_center\s*={1,3}',
+      r'<(peizi|yumin|website)>|show_member_center\s*={1,3}',
       caseSensitive: false,
     ).hasMatch(content);
   }
@@ -553,8 +556,25 @@ static void parseRemoteConfig(
       .map((line) => readConfigValue(line, 'showLogs'))
       .firstWhere((value) => value.isNotEmpty, orElse: () => '')
       .toLowerCase();
-  showLogs = logsValue == 'true';  
+  showLogs = logsValue == 'true';
 
+  // 解析 website：每个花括号代表一个分类标题或网站项目。
+  final websiteConfig = getConfigSection(configContent, 'website');
+  websiteNavigation = RegExp(r'\{([^}]*)\}')
+      .allMatches(websiteConfig)
+      .map((match) {
+        final item = <String, String>{};
+        for (final field in RegExp(
+          r'(zh_title|en_title|url|img)\s*:\s*"([^"]*)"',
+        ).allMatches(match.group(1) ?? '')) {
+          item[field.group(1)!] = field.group(2)!;
+        }
+        return item;
+      })
+      .where((item) =>
+          (item['zh_title']?.isNotEmpty == true ||
+              item['en_title']?.isNotEmpty == true))
+      .toList();
 
   // 解析 peizi：订阅链接及其他配置。
   final profileConfig = getConfigSection(
@@ -3702,6 +3722,177 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
     return '${local.year}-${two(local.month)}-${two(local.day)} ${two(local.hour)}:${two(local.minute)}';
   }
 
+  // 按当前语言读取导航标题；缺少当前语言标题时隐藏该项目。
+  String? _websiteTitle(Map<String, String> item) {
+    final zh = item['zh_title']?.trim() ?? '';
+    final en = item['en_title']?.trim() ?? '';
+    return _isChinese
+        ? (zh.isNotEmpty ? zh : null)
+        : (en.isNotEmpty ? en : null);
+  }
+
+  Widget _websiteIcon(String imageUrl, {double size = 24}) {
+    final url = imageUrl.trim();
+    if (url.isEmpty) return Icon(Icons.language_rounded, size: size);
+    return Image.network(
+      url,
+      width: size,
+      height: size,
+      fit: BoxFit.contain,
+      errorBuilder: (_, __, ___) =>
+          Icon(Icons.language_rounded, size: size),
+    );
+  }
+
+  // 弹出远程网站导航列表。
+  Future<void> _showWebsiteNavigation() async {
+    final items = MemberPage.websiteNavigation;
+    if (items.isEmpty) return;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (sheetContext) {
+        final theme = Theme.of(sheetContext);
+        final visibleItems = items.where((item) {
+          final zh = item['zh_title']?.trim() ?? '';
+          final en = item['en_title']?.trim() ?? '';
+          return _isChinese ? zh.isNotEmpty : en.isNotEmpty;
+        }).toList();
+
+        return FractionallySizedBox(
+          heightFactor: 0.82,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 14, 12, 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _t('网站导航', 'Website Navigation'),
+                        style: theme.textTheme.titleLarge,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: _t('关闭', 'Close'),
+                      onPressed: () => Navigator.pop(sheetContext),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              Expanded(
+                child: visibleItems.isEmpty
+                    ? Center(
+                        child: Text(_t('暂无可用网站', 'No websites available')),
+                      )
+                    : ListView.builder(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
+                        itemCount: visibleItems.length,
+                        itemBuilder: (context, index) {
+                          final item = visibleItems[index];
+                          final title = _websiteTitle(item);
+                          if (title == null || title.isEmpty) {
+                            return const SizedBox.shrink();
+                          }
+
+                          final url = item['url']?.trim() ?? '';
+                          final image = item['img']?.trim() ?? '';
+
+                          // 没有 url 的项目作为分类标题。
+                          if (url.isEmpty) {
+                            return Padding(
+                              padding: const EdgeInsets.only(
+                                top: 14,
+                                bottom: 6,
+                              ),
+                              child: Row(
+                                children: [
+                                  _websiteIcon(image, size: 22),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      title,
+                                      style: theme.textTheme.titleMedium
+                                          ?.copyWith(
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }
+
+                          return ListTile(
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                            ),
+                            leading: SizedBox(
+                              width: 36,
+                              height: 36,
+                              child: Center(
+                                child: _websiteIcon(image, size: 28),
+                              ),
+                            ),
+                            title: Text(title),
+                            trailing: const Icon(
+                              Icons.open_in_new_rounded,
+                              size: 19,
+                            ),
+                            onTap: () => _openUrl(url),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  // 个人中心资料卡右下角的网站导航入口。
+  Widget _buildWebsiteNavigationEntry(double width) {
+    final colors = Theme.of(context).colorScheme;
+    return SizedBox(
+      width: width,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: _showWebsiteNavigation,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          decoration: BoxDecoration(
+            color: colors.surfaceContainerHighest.withValues(alpha: 0.55),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.language_rounded, size: 18, color: colors.primary),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Text(
+                  _t('网站导航', 'Website Navigation'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 18,
+                color: colors.onSurfaceVariant,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildProfileCard() {
     final rewardSettings = _mapOf(_user['invitation_rewards']);
     final inviterRewardDays =
@@ -3863,6 +4054,8 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
                         _t('邀请奖励天数', 'Reward days'),
                         (_user['total_reward_days'] ?? 0).toString()),
                     ),
+                    if (MemberPage.websiteNavigation.isNotEmpty)
+                      _buildWebsiteNavigationEntry(itemWidth),
                   ],
                 );
               },

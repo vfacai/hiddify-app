@@ -2784,8 +2784,8 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
     }
     if (password.trim().isEmpty || password.length < 8 || password.length > 128) {
       _showLocalValidation(_t(
-        '密码长度必须为 8 至 128 位。',
-        'Password must be 8–128 characters long.',
+        '密码长度必须为 8 至 20 位。',
+        'Password must be 8–20 characters long.',
       ));
       return;
     }
@@ -3001,8 +3001,8 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
           _purchasePasswordController.text.length < 8 ||
           _purchasePasswordController.text.length > 128) {
         _showLocalValidation(_t(
-          '密码长度必须为 8 至 128 位。',
-          'Password must be 8–128 characters long.',
+          '密码长度必须为 8 至 20 位。',
+          'Password must be 8–20 characters long.',
         ));
         return;
       }
@@ -3294,8 +3294,8 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
         newPassword.length < 8 ||
         newPassword.length > 128) {
       _showLocalValidation(_t(
-        '新密码长度必须为 8 至 128 位。',
-        'New password must be 8–128 characters long.',
+        '新密码长度必须为 8 至 20 位。',
+        'New password must be 8–20 characters long.',
       ));
       return;
     }
@@ -3902,7 +3902,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
               ),
               _field(
                 _registerPasswordController,
-                _t('密码（8 至 128 位）', 'Password (8–128 characters)'),
+                _t('密码（8 至 20 位）', 'Password (8–20 characters)'),
                 password: true,
               ),
               _field(

@@ -53,6 +53,12 @@ class MemberPage {
   // 注册模式：false = A 普通邮箱注册；true = B 购买并注册。
   // 切换此变量即可改变 App 注册流程，不需要修改后端接口。
   static bool purchaseRegistrationMode = false;
+
+  // 本地注册限制：前两个账号不限制，从第三个账号开始按间隔天数限制。
+  static const int registrationLimitStart = 3;
+  // 1 = 每天最多注册一个，3 = 每三天最多注册一个；可按需要修改。
+  static const int registrationLimitDays = 3;
+
   //日志显示或者隐藏
   static bool showLogs = false;
 
@@ -2294,6 +2300,9 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
   static const Duration _profileRefreshInterval = Duration(hours: 24);
   static const String _catalogCacheKey = 'member_catalog_cache';
   static const Duration _catalogCacheDuration = Duration(hours: 1);
+  static const String _registrationCountKey = 'member_local_registration_count';
+  static const String _registrationLastTimeKey = 'member_local_registration_last_time';
+  static const String _registrationOrdersKey = 'member_local_registration_orders';
 
   // 页面不等待会员接口：先显示登录/注册入口，资料在后台验证。
   bool _loading = false;
@@ -2342,6 +2351,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
   final _loginPasswordController = TextEditingController();
   final _registerEmailController = TextEditingController();
   final _registerPasswordController = TextEditingController();
+  final _confirmPasswordController = TextEditingController();
   final _accountIdController = TextEditingController();
   final _purchaseEmailController = TextEditingController();
   final _purchasePasswordController = TextEditingController();
@@ -2418,6 +2428,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
     _loginPasswordController.dispose();
     _registerEmailController.dispose();
     _registerPasswordController.dispose();
+    _confirmPasswordController.dispose();
     _accountIdController.dispose();
     _purchaseEmailController.dispose();
     _purchasePasswordController.dispose();
@@ -2657,6 +2668,55 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
   bool _isValidEmail(String email) =>
       RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email);
 
+  // 检查本地注册间隔。前两个账号不受限制，从第三个账号成功创建后开始计时。
+  Future<bool> _canRegisterLocally() async {
+    final prefs = await SharedPreferences.getInstance();
+    final count = prefs.getInt(_registrationCountKey) ?? 0;
+    if (count < MemberPage.registrationLimitStart) return true;
+
+    final lastTime = prefs.getInt(_registrationLastTimeKey) ?? 0;
+    if (lastTime <= 0) return true;
+
+    final days = MemberPage.registrationLimitDays < 1
+        ? 1
+        : MemberPage.registrationLimitDays;
+    final allowedAt = DateTime.fromMillisecondsSinceEpoch(lastTime)
+        .add(Duration(days: days));
+    if (DateTime.now().isBefore(allowedAt)) {
+      _showLocalValidation(_t(
+        '请勿频繁注册账号，您的注册次数已达到限制，请稍后再试。',
+        'Please avoid frequent registrations. You have reached the registration limit. Please try again later.',
+      ));
+      return false;
+    }
+    return true;
+  }
+
+  // 只有账号真正创建成功后才计数；付款注册通过订单号避免重复计数。
+  Future<void> _recordSuccessfulRegistration({String? orderNo}) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (orderNo != null && orderNo.trim().isNotEmpty) {
+      final recordedOrders =
+          prefs.getStringList(_registrationOrdersKey) ?? <String>[];
+      if (recordedOrders.contains(orderNo)) return;
+      recordedOrders.add(orderNo);
+      if (recordedOrders.length > 100) {
+        recordedOrders.removeRange(0, recordedOrders.length - 100);
+      }
+      await prefs.setStringList(_registrationOrdersKey, recordedOrders);
+    }
+
+    final count = prefs.getInt(_registrationCountKey) ?? 0;
+    final nextCount = count + 1;
+    await prefs.setInt(_registrationCountKey, nextCount);
+    if (nextCount >= MemberPage.registrationLimitStart) {
+      await prefs.setInt(
+        _registrationLastTimeKey,
+        DateTime.now().millisecondsSinceEpoch,
+      );
+    }
+  }
+
   Future<void> _login() async {
     if (_busy) return;
     final identifier = _identifierController.text.trim();
@@ -2716,6 +2776,8 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
     // 本地先检查邮箱和密码格式，只有输入基本有效时才请求后端。
     final email = _registerEmailController.text.trim();
     final password = _registerPasswordController.text;
+    final confirmPassword = _confirmPasswordController.text;
+    if (!await _canRegisterLocally()) return;
     if (!_isValidEmail(email)) {
       _showLocalValidation(_t('请输入有效的邮箱地址。', 'Enter a valid email address.'));
       return;
@@ -2725,6 +2787,11 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
         '密码长度必须为 8 至 128 位。',
         'Password must be 8–128 characters long.',
       ));
+      return;
+    }
+
+    if (password != confirmPassword) {
+      _showLocalValidation(_t('两次输入的密码不一致。', 'The passwords do not match.'));
       return;
     }
 
@@ -2745,11 +2812,13 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
             'invite_code': _inviteCodeController.text.trim(),
         },
       );
+      await _recordSuccessfulRegistration();
       if (!mounted) return;
       setState(() {
         _showRegister = false;
         _identifierController.text = email;
         _registerPasswordController.clear();
+        _confirmPasswordController.clear();
         _notice = _t(
           '注册成功，请使用邮箱和密码登录。',
           'Registration successful. Please log in with your email and password.',
@@ -2912,6 +2981,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
 
   Future<void> _createPayment({required bool registration}) async {
     if (_busy) return;
+    if (registration && !await _canRegisterLocally()) return;
     // 校验所选套餐、支付方式和币种仍存在于本地目录中。
     final packageExists = _packages.any((item) => item['id'].toString() == _packageId);
     final methodExists = _methods.any((item) => item['code'].toString() == _methodCode);
@@ -2934,6 +3004,10 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
           '密码长度必须为 8 至 128 位。',
           'Password must be 8–128 characters long.',
         ));
+        return;
+      }
+      if (_purchasePasswordController.text != _confirmPasswordController.text) {
+        _showLocalValidation(_t('两次输入的密码不一致。', 'The passwords do not match.'));
         return;
       }
       final email = _purchaseEmailController.text.trim();
@@ -2972,6 +3046,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
         _orderType = registration ? 'registration' : 'member';
         _paymentResult = data;
         _purchasePasswordController.clear();
+        _confirmPasswordController.clear();
         _notice = (data['message'] ?? _t('订单创建成功', 'Order created.')).toString();
       });
       // 订单付款信息渲染后，自动滚动到付款详情卡片。
@@ -3805,6 +3880,11 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
                 password: true,
               ),
               _field(
+                _confirmPasswordController,
+                _t('确认登录密码', 'Confirm password'),
+                password: true,
+              ),
+              _field(
                 _purchaseEmailController,
                 _t('邮箱（可选）', 'Email (optional)'),
                 keyboardType: TextInputType.emailAddress,
@@ -3823,6 +3903,11 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
               _field(
                 _registerPasswordController,
                 _t('密码（8 至 128 位）', 'Password (8–128 characters)'),
+                password: true,
+              ),
+              _field(
+                _confirmPasswordController,
+                _t('确认密码', 'Confirm password'),
                 password: true,
               ),
               _field(
@@ -5475,6 +5560,7 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
         (orderNo.isNotEmpty && _successDialogOrderNo == orderNo)) {
       return;
     }
+    await _recordSuccessfulRegistration(orderNo: orderNo);
     if (orderNo.isNotEmpty) _successDialogOrderNo = orderNo;
 
     await showDialog<void>(

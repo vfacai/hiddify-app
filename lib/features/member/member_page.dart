@@ -3566,6 +3566,156 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
     );
   }
 
+  // 未登录时展示会员权益介绍；不影响原有登录、注册及购买流程。
+  Widget _buildAuthWelcome() {
+    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+
+    Widget benefit(IconData icon, String title, String subtitle) {
+      return Expanded(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 13),
+          decoration: BoxDecoration(
+            color: colors.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.55)),
+          ),
+          child: Column(
+            children: [
+              Icon(icon, color: colors.primary, size: 25),
+              const SizedBox(height: 8),
+              Text(title, textAlign: TextAlign.center,
+                  style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 4),
+              Text(subtitle, textAlign: TextAlign.center,
+                  style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant)),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.fromLTRB(20, 22, 20, 20),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(20),
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                colors.primary.withValues(alpha: 0.20),
+                colors.primaryContainer.withValues(alpha: 0.58),
+                colors.surface,
+              ],
+            ),
+            border: Border.all(color: colors.primary.withValues(alpha: 0.18)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 42,
+                    height: 42,
+                    decoration: BoxDecoration(
+                      color: colors.primary.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(13),
+                    ),
+                    child: Icon(Icons.workspace_premium_rounded,
+                        color: colors.primary, size: 25),
+                  ),
+                  const SizedBox(width: 11),
+                  Text('HiYaVPN 会员中心',
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.3,
+                      )),
+                  const Spacer(),
+                  Icon(Icons.auto_awesome_rounded,
+                      color: Colors.amber.shade700, size: 21),
+                ],
+              ),
+              const SizedBox(height: 20),
+              Text(
+                _t('开启更优质的网络体验', 'Enjoy a better connection experience'),
+                style: theme.textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  height: 1.2,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                _t(
+                  '加入 HiYaVPN 会员，畅享 VIP 专属节点与更优质的线路服务。',
+                  'Become a HiYaVPN member to enjoy VIP nodes and premium routing options.',
+                ),
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: colors.onSurfaceVariant,
+                  height: 1.5,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            benefit(Icons.bolt_rounded, _t('VIP 专属节点', 'VIP Nodes'),
+                _t('会员专享线路', 'Member access')),
+            const SizedBox(width: 9),
+            benefit(Icons.speed_rounded, _t('优质线路', 'Premium Routes'),
+                _t('更多线路选择', 'More options')),
+            const SizedBox(width: 9),
+            benefit(Icons.support_agent_rounded, _t('专属支持', 'Member Support'),
+                _t('使用问题协助', 'Help when needed')),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.all(15),
+          decoration: BoxDecoration(
+            color: colors.tertiaryContainer.withValues(alpha: 0.48),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: colors.tertiary.withValues(alpha: 0.18)),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.diamond_rounded, color: colors.tertiary, size: 25),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(_t('需要专属节点或定制线路？', 'Need a dedicated node or custom route?'),
+                        style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 5),
+                    Text(
+                      _t(
+                        '如果你有更高的网络需求，可在登录后通过「工单与客服」联系我们，咨询专属节点及定制配置方案。',
+                        'If you have specific network requirements, sign in and contact us through Support & Tickets to discuss dedicated nodes or custom configuration options.',
+                      ),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                        height: 1.45,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+      ],
+    );
+  }
+
   Widget _buildAuthCard() {
     return Card(
       child: Padding(
@@ -5628,8 +5778,10 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
                   const SizedBox(height: 12),
                   _buildAccountSettingsCard(),
                   const SizedBox(height: 12),
-                ] else
+                ] else ...[
+                  _buildAuthWelcome(),
                   _buildAuthCard(),
+                ],
                 _buildPendingRegistrationOrderCard(),
                 _buildPaymentCard(),
                 const SizedBox(height: 24),

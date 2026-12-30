@@ -1645,9 +1645,37 @@ class _ManualFreeProfilesSheetState
       // 普通 JSON 解析失败时，再尝试 Base64。
     }
 
-    var encoded = original.replaceAll(RegExp(r'\\s+'), '');
+    var encoded = original.replaceAll(RegExp(r'\s+'), '');
     if (encoded.isEmpty ||
-        !RegExp(r'^[A-Za-z0-9+/_-]*={0,2}
+        !RegExp(r'^[A-Za-z0-9+/_=-]+$').hasMatch(encoded)) {
+      throw const FormatException('付费配置既不是有效 JSON，也不是有效 Base64');
+    }
+
+    // 同时兼容标准 Base64 和 Base64URL。
+    encoded = encoded.replaceAll('-', '+').replaceAll('_', '/');
+    while (encoded.length % 4 != 0) {
+      encoded += '=';
+    }
+
+    try {
+      final decodedText = utf8.decode(
+        base64Decode(encoded),
+        allowMalformed: false,
+      ).trim();
+      final decodedJson = jsonDecode(decodedText);
+
+      if (decodedJson is! Map) {
+        throw const FormatException('Base64 解码后的内容不是 JSON 对象');
+      }
+
+      return Map<String, dynamic>.from(decodedJson);
+    } catch (error) {
+      throw FormatException('付费配置 Base64 解码或 JSON 解析失败：' + error.toString());
+    }
+  }
+
+  // 关键词在任意语言标签中出现，即表示登录后可免费使用。
+  bool _containsLoginFreeKeyword(dynamic value) {
     const keywords = ['登录可用', '限时免费', '免费使用', '免费试用'];
 
     if (value is String) {

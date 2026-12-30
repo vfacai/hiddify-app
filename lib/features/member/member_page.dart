@@ -132,7 +132,7 @@ class MemberPage {
 
   // 首选域名。
   static const List<String> defaultConfigDomains = [
-    'http://127.0.0.1',
+    'https://www.hiyavpn.com',
     'https://备用域名1.com',
     'https://备用域名2.com',
   ];
@@ -419,18 +419,18 @@ static Future<Map<String, dynamic>?> requestRemoteText(
 ) async {
 
   final httpClient = HttpClient()
-    ..connectionTimeout = const Duration(seconds: 8);
+    ..connectionTimeout = const Duration(seconds: 18);
 
   try {
 
     final request = await httpClient
         .getUrl(Uri.parse(requestUrl))
-        .timeout(const Duration(seconds: 8));
+        .timeout(const Duration(seconds: 18));
 
 
     final response = await request
         .close()
-        .timeout(const Duration(seconds: 8));
+        .timeout(const Duration(seconds: 18));
 
 
     final responseBody = await response
@@ -438,7 +438,7 @@ static Future<Map<String, dynamic>?> requestRemoteText(
           const Utf8Decoder(allowMalformed: true),
         )
         .join()
-        .timeout(const Duration(seconds: 8));
+        .timeout(const Duration(seconds: 18));
 
 
     return {
@@ -777,6 +777,8 @@ static Future<String> replaceUserVariables(String originalUrl) async {
   result = result.replaceAll('{USER_ID}', userId);
   result = result.replaceAll('{USER_EMAIL}', userEmail);
   result = result.replaceAll('{INVITE_CODE}', inviteCode);
+  result = result.replaceAll('{', '');
+  result = result.replaceAll('}', '');
 
   return result;
 }
@@ -1624,7 +1626,7 @@ class _ManualFreeProfilesSheetState
 
   // 关键词在任意语言标签中出现，即表示登录后可免费使用。
   bool _containsLoginFreeKeyword(dynamic value) {
-    const keywords = ['登录', '可用', '免费', '试用'];
+    const keywords = ['登录可用', '限时免费', '免费使用', '免费试用'];
 
     if (value is String) {
       return keywords.any((keyword) => value.contains(keyword));
@@ -1769,7 +1771,11 @@ class _ManualFreeProfilesSheetState
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = '获取配置失败【Failed to get configuration】';
+        final isChinese = Localizations.localeOf(context).languageCode == 'zh';
+        _error = isChinese
+            ? '获取配置失败'
+            : 'Failed to get configuration';
+
       });
     }
   }

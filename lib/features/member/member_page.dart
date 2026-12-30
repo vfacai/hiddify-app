@@ -2243,9 +2243,17 @@ class _ManualFreeProfilesSheetState
         enableFragment: neededFeatures?.contains('fragment'),
       );
 
-      // 与其他订阅配置保持一致，直接使用原版 addManual 添加流程。
+      // 点击添加时先替换订阅地址，再交给 Hiddify 原版 addManual 流程。
+      final actualUrl =
+          await MemberPage.replaceSubscriptionDomain(profile.sublink);
+      debugPrint('多节点订阅替换后地址：$actualUrl');
+
+      if (actualUrl.trim().isEmpty) {
+        throw StateError('替换后的订阅地址为空');
+      }
+
       await ref.read(addProfileNotifierProvider.notifier).addManual(
-            url: profile.sublink,
+            url: actualUrl,
             userOverride: userOverride,
           );
     } catch (error, stackTrace) {
@@ -2320,8 +2328,40 @@ class _ManualFreeProfilesSheetState
 
 
     try {
+      // 复制节点数据，避免修改列表中原始配置。
+      final replacedNode =
+          jsonDecode(jsonEncode(node)) as Map<String, dynamic>;
+
+      // 递归替换单节点配置中所有 outbound 的 server，只处理一次。
+      Future<void> replaceNodeServers(dynamic value) async {
+        if (value is Map) {
+          if (value['type'] is String && value['server'] is String) {
+            final originalServer = value['server'] as String;
+            final actualServer =
+                await MemberPage.replaceSubscriptionDomain(originalServer);
+            debugPrint('单节点 server 替换：$originalServer -> $actualServer');
+
+            if (actualServer.trim().isEmpty) {
+              throw StateError('替换后的节点服务器地址为空');
+            }
+            value['server'] = actualServer;
+          }
+
+          for (final item in value.values.toList()) {
+            await replaceNodeServers(item);
+          }
+        } else if (value is List) {
+          for (final item in value) {
+            await replaceNodeServers(item);
+          }
+        }
+      }
+
+      await replaceNodeServers(replacedNode);
+
+      // 替换完成后仍使用 Hiddify 原版 addConfig 添加流程。
       await ref.read(addProfileNotifierProvider.notifier).addConfig(
-            jsonEncode(node),
+            jsonEncode(replacedNode),
             name: name,
           );
     } catch (error, stackTrace) {

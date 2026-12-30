@@ -1774,10 +1774,9 @@ class _ManualFreeProfilesSheetState
         final sublink = item['sublink'];
         if (sublink is String && sublink.trim().isNotEmpty) {
           final memberRule = _checkMemberExclusive(sublink);
-          // 会员专属订阅：有「全部显示」或包含自己的 userId 才显示。
+          // 「全部显示」只控制列表可见性；没有匹配当前 userId 时仍保持锁定。
           if (memberRule.exclusive &&
-              !memberRule.showAll &&
-              !memberRule.idMatched) {
+              !(memberRule.showAll || memberRule.idMatched)) {
             continue;
           }
           // 中文语言时，将 zh 字段映射到原版模型使用的 en 字段。
@@ -1820,11 +1819,10 @@ class _ManualFreeProfilesSheetState
           continue;
         }
 
-        // 单节点项目：检查 server 字段的会员专属标记，并保留完整 sing-box JSON 对象。
+        // 单节点项目：「全部显示」只控制列表可见性；解锁仍必须匹配当前 userId。
         final memberRule = _checkMemberExclusive(item['server']);
         if (memberRule.exclusive &&
-            !memberRule.showAll &&
-            !memberRule.idMatched) {
+            !(memberRule.showAll || memberRule.idMatched)) {
           continue;
         }
         final rawOutbounds = item['outbounds'];

@@ -70,6 +70,8 @@ class MemberPage {
       if (decoded is! Map) return;
       final user = decoded['user'];
       if (user is! Map) return;
+      // 从本地会员资料恢复 userId，确保重启后会员专属节点仍可正确识别。
+      userId = (user['account_id'] ?? '').toString();
       final vip = user['vip'];
       if (vip is Map) {
         isVip = vip['vip_active'] == true;
@@ -1585,15 +1587,22 @@ class _ManualProfileItem {
   final FreeProfile? subscription;
   final Map<String, dynamic>? singleNode;
   final bool loginFree;
+  // 会员专属节点：需要根据 userId 判断是否有使用权限。
+  final bool memberExclusive;
+  final bool memberIdUnlocked;
 
   const _ManualProfileItem.subscription(
     this.subscription, {
     this.loginFree = false,
+    this.memberExclusive = false,
+    this.memberIdUnlocked = false,
   }) : singleNode = null;
 
   const _ManualProfileItem.singleNode(
     this.singleNode, {
     this.loginFree = false,
+    this.memberExclusive = false,
+    this.memberIdUnlocked = false,
   }) : subscription = null;
 
   bool get isSingleNode => singleNode != null;
@@ -1691,8 +1700,27 @@ class _ManualFreeProfilesSheetState
   }
 
   // 根据登录状态、配置权限判断是否显示锁图标。
-  bool _isProfileLocked(bool loginFree) {
+  bool _isProfileLocked(
+    bool loginFree, {
+    bool memberExclusive = false,
+    bool memberIdUnlocked = false,
+  }) {
+    // 会员专属节点优先按 userId 判断，不受普通 VIP / 免费配置规则影响。
+    if (memberExclusive) return !memberIdUnlocked;
     return !MemberPage.isLoggedIn || (!loginFree && !MemberPage.isVip);
+  }
+
+  // 检查会员专属标记，并判断字段是否包含「全部显示」或当前会员 ID。
+  ({bool exclusive, bool showAll, bool idMatched}) _checkMemberExclusive(
+    dynamic value,
+  ) {
+    final text = value?.toString() ?? '';
+    const exclusiveKeywords = ['专属', '私人', '定制'];
+    final exclusive = exclusiveKeywords.any(text.contains);
+    final showAll = text.contains('全部显示');
+    final currentUserId = MemberPage.userId.trim();
+    final idMatched = currentUserId.isNotEmpty && text.contains(currentUserId);
+    return (exclusive: exclusive, showAll: showAll, idMatched: idMatched);
   }
 
   // 下载并解析远程 JSON，兼容订阅和 sing-box 单节点。
@@ -1739,6 +1767,13 @@ class _ManualFreeProfilesSheetState
         // 订阅项目：保留原版 FreeProfile 模型和地区筛选。
         final sublink = item['sublink'];
         if (sublink is String && sublink.trim().isNotEmpty) {
+          final memberRule = _checkMemberExclusive(sublink);
+          // 会员专属订阅：有「全部显示」或包含自己的 userId 才显示。
+          if (memberRule.exclusive &&
+              !memberRule.showAll &&
+              !memberRule.idMatched) {
+            continue;
+          }
           // 中文语言时，将 zh 字段映射到原版模型使用的 en 字段。
           if (isChinese) {
             for (final key in ['title', 'consent']) {
@@ -1771,13 +1806,21 @@ class _ManualFreeProfilesSheetState
               _ManualProfileItem.subscription(
                 profile,
                 loginFree: _containsLoginFreeKeyword(item['tags']),
+                memberExclusive: memberRule.exclusive,
+                memberIdUnlocked: memberRule.idMatched,
               ),
             );
           }
           continue;
         }
 
-        // 单节点项目：直接保留完整 sing-box JSON 对象。
+        // 单节点项目：检查 server 字段的会员专属标记，并保留完整 sing-box JSON 对象。
+        final memberRule = _checkMemberExclusive(item['server']);
+        if (memberRule.exclusive &&
+            !memberRule.showAll &&
+            !memberRule.idMatched) {
+          continue;
+        }
         final rawOutbounds = item['outbounds'];
         if (rawOutbounds is List && rawOutbounds.isNotEmpty) {
           final hasTag = rawOutbounds.any(
@@ -1797,6 +1840,8 @@ class _ManualFreeProfilesSheetState
               _ManualProfileItem.singleNode(
                 item,
                 loginFree: _containsLoginFreeKeyword(nodeTag),
+                memberExclusive: memberRule.exclusive,
+                memberIdUnlocked: memberRule.idMatched,
               ),
             );
           }
@@ -1961,11 +2006,32 @@ class _ManualFreeProfilesSheetState
     );
   }
 
+  // 会员专属节点没有匹配 userId 时，提示用户该节点不属于当前账号。
+  void _showMemberIdRequiredMessage() {
+    final isChinese = Localizations.localeOf(context).languageCode == 'zh';
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            isChinese ? '该配置仅限指定会员账号使用。' : 'This profile is restricted to a specific member account.',
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+  }
+
   // 统一处理付费配置点击：先检查登录；登录可用项目不要求 VIP，其余仍要求 VIP。
   void _handlePaidProfileTap({
     required bool loginFree,
     required Future<void> Function() addProfile,
+    bool memberExclusive = false,
+    bool memberIdUnlocked = false,
   }) {
+    if (memberExclusive && !memberIdUnlocked) {
+      _showMemberIdRequiredMessage();
+      return;
+    }
     if (!MemberPage.isLoggedIn) {
       _showLoginRequiredMessage();
       return;
@@ -1981,6 +2047,8 @@ class _ManualFreeProfilesSheetState
   Widget _buildSubscriptionCard(
     FreeProfile profile, {
     required bool loginFree,
+    bool memberExclusive = false,
+    bool memberIdUnlocked = false,
   }) {
     final locale = ref.watch(localePreferencesProvider);
     final isFa = locale.name == AppLocale.fa.name;
@@ -1994,6 +2062,8 @@ class _ManualFreeProfilesSheetState
       child: InkWell(
         onTap: () => _handlePaidProfileTap(
           loginFree: loginFree,
+          memberExclusive: memberExclusive,
+          memberIdUnlocked: memberIdUnlocked,
           addProfile: () => _addSubscriptionProfile(profile),
         ),
         borderRadius: BorderRadius.circular(18),
@@ -2047,7 +2117,11 @@ class _ManualFreeProfilesSheetState
                   ],
                 ),
               // 未满足当前配置权限时，在卡片右侧显示锁图标。
-              if (_isProfileLocked(loginFree))
+              if (_isProfileLocked(
+                loginFree,
+                memberExclusive: memberExclusive,
+                memberIdUnlocked: memberIdUnlocked,
+              ))
                 Padding(
                   padding: const EdgeInsets.only(left: 8),
                   child: Icon(
@@ -2355,6 +2429,8 @@ class _ManualFreeProfilesSheetState
                           return _buildSubscriptionCard(
                             item.subscription!,
                             loginFree: item.loginFree,
+                            memberExclusive: item.memberExclusive,
+                            memberIdUnlocked: item.memberIdUnlocked,
                           );
                         }
 
@@ -2366,6 +2442,8 @@ class _ManualFreeProfilesSheetState
                           child: InkWell(
                             onTap: () => _handlePaidProfileTap(
                               loginFree: item.loginFree,
+                              memberExclusive: item.memberExclusive,
+                              memberIdUnlocked: item.memberIdUnlocked,
                               addProfile: () => _addSingleNode(node),
                             ),
                             child: Padding(
@@ -2405,7 +2483,11 @@ class _ManualFreeProfilesSheetState
                                     ),
                                   ),
                                   // 未满足当前配置权限时，在卡片右侧显示锁图标。
-                                  if (_isProfileLocked(item.loginFree))
+                                  if (_isProfileLocked(
+                                    item.loginFree,
+                                    memberExclusive: item.memberExclusive,
+                                    memberIdUnlocked: item.memberIdUnlocked,
+                                  ))
                                     Padding(
                                       padding: const EdgeInsets.only(left: 8),
                                       child: Icon(

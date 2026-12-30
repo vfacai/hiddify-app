@@ -2243,13 +2243,9 @@ class _ManualFreeProfilesSheetState
         enableFragment: neededFeatures?.contains('fragment'),
       );
 
-      // 添加前先执行域名替换和用户参数处理，保留原始配置中的权限识别信息。
-      final actualUrl =
-          await MemberPage.replaceSubscriptionDomain(profile.sublink);
-      debugPrint('专属订阅实际添加地址：$actualUrl');
-
+      // 与其他订阅配置保持一致，直接使用原版 addManual 添加流程。
       await ref.read(addProfileNotifierProvider.notifier).addManual(
-            url: actualUrl,
+            url: profile.sublink,
             userOverride: userOverride,
           );
     } catch (error, stackTrace) {

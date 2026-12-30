@@ -2268,9 +2268,14 @@ class _ManualFreeProfilesSheetState
       await ref.read(addProfileNotifierProvider.notifier).addManual(
             url: profile.sublink,
             userOverride: userOverride,
-          );
+          ).timeout(const Duration(seconds: 30));
     } catch (error, stackTrace) {
-      debugPrint('添加免费订阅失败：$error\n$stackTrace');
+      debugPrint('添加付费订阅失败：$error\n$stackTrace');
+      if (error is TimeoutException && mounted) {
+        ref.read(inAppNotificationControllerProvider).showErrorToast(
+          isChinese ? '添加超时，请检查网络后重试。' : 'Adding timed out. Please check your network and try again.',
+        );
+      }
     } finally {
       if (mounted) {
         Navigator.of(context, rootNavigator: true).pop();
@@ -2344,9 +2349,14 @@ class _ManualFreeProfilesSheetState
       await ref.read(addProfileNotifierProvider.notifier).addConfig(
             jsonEncode(node),
             name: name,
-          );
+          ).timeout(const Duration(seconds: 30));
     } catch (error, stackTrace) {
-      debugPrint('添加单节点失败：$error\n$stackTrace');
+      debugPrint('添加付费单节点失败：$error\n$stackTrace');
+      if (error is TimeoutException && mounted) {
+        ref.read(inAppNotificationControllerProvider).showErrorToast(
+          isChinese ? '添加超时，请检查网络后重试。' : 'Adding timed out. Please check your network and try again.',
+        );
+      }
     } finally {
       if (mounted) {
         Navigator.of(context, rootNavigator: true).pop();

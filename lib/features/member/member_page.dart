@@ -723,6 +723,10 @@ static Future<String> replaceSubscriptionDomain(
 static Future<String> replaceUserVariables(String originalUrl) async {
   // 先判断原 URL 是否包含用户参数。
   final hasUserVariables =
+      originalUrl.contains('【VIP') ||
+      originalUrl.contains('【会员') ||
+      originalUrl.contains('VIP]') ||
+      originalUrl.contains('【vip') ||
       originalUrl.contains('{VIP}') ||
       originalUrl.contains('{USER_ID}') ||
       originalUrl.contains('{USER_EMAIL}') ||
@@ -781,7 +785,9 @@ static Future<String> replaceUserVariables(String originalUrl) async {
   result = result.replaceAll('{INVITE_CODE}', inviteCode);
   result = result.replaceAll('{', '');
   result = result.replaceAll('}', '');
-
+  result = result.replaceAll(RegExp(r'【[^】]*】'), '');
+  result = result.replaceAll(RegExp(r'\[[^\]]*\]'), '');
+  debugPrint("替换后地址："+result);
   return result;
 }
 
@@ -2014,7 +2020,7 @@ class _ManualFreeProfilesSheetState
       ..showSnackBar(
         SnackBar(
           content: Text(
-            isChinese ? '该配置仅限指定会员账号使用。' : 'This profile is restricted to a specific member account.',
+            isChinese ? '该配置为指定会员专属配置，当前账号暂无使用权限。如需开通，请联系客服购买。' : 'This is an exclusive member profile and your account does not have access. Please contact customer support to purchase access.',
           ),
           behavior: SnackBarBehavior.floating,
         ),

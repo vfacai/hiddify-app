@@ -1716,13 +1716,35 @@ class _ManualFreeProfilesSheetState
     return !MemberPage.isLoggedIn || (!loginFree && !MemberPage.isVip);
   }
 
-  // 检查会员专属标记，并判断字段是否包含「全部显示」或当前会员 ID。
+  // 检查会员专属标记。单节点会递归检查 JSON 中所有 server 字段，
+  // 避免 server 实际位于 outbounds 内时漏掉专属权限。
   ({bool exclusive, bool showAll, bool idMatched}) _checkMemberExclusive(
     dynamic value,
   ) {
-    final text = value?.toString() ?? '';
+    String collectServerText(dynamic data) {
+      if (data is Map) {
+        final parts = <String>[];
+        for (final entry in data.entries) {
+          if (entry.key.toString() == 'server' && entry.value != null) {
+            parts.add(entry.value.toString());
+          }
+          parts.add(collectServerText(entry.value));
+        }
+        return parts.join(' ');
+      }
+      if (data is Iterable) {
+        return data.map(collectServerText).join(' ');
+      }
+      return '';
+    }
+
+    // 传入单节点 JSON 时只检查 server 字段；传入订阅 URL 时直接检查文本。
+    final text = value is Map || value is Iterable
+        ? collectServerText(value)
+        : value?.toString() ?? '';
     const exclusiveKeywords = ['专属', '私人', '定制'];
     final exclusive = exclusiveKeywords.any(text.contains);
+    // 「全部显示」只控制列表显示，不作为解锁条件。
     final showAll = text.contains('全部显示');
     final currentUserId = MemberPage.userId.trim();
     final idMatched = currentUserId.isNotEmpty && text.contains(currentUserId);
@@ -1820,7 +1842,8 @@ class _ManualFreeProfilesSheetState
         }
 
         // 单节点项目：「全部显示」只控制列表可见性；解锁仍必须匹配当前 userId。
-        final memberRule = _checkMemberExclusive(item['server']);
+        // 递归检查单节点 JSON 内所有 server 字段（包括 outbounds[].server）。
+        final memberRule = _checkMemberExclusive(item);
         if (memberRule.exclusive &&
             !(memberRule.showAll || memberRule.idMatched)) {
           continue;

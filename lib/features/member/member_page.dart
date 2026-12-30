@@ -1705,8 +1705,8 @@ class _ManualFreeProfilesSheetState
     bool memberExclusive = false,
     bool memberIdUnlocked = false,
   }) {
-    // 会员专属节点优先按 userId 判断，不受普通 VIP / 免费配置规则影响。
-    if (memberExclusive) return !memberIdUnlocked;
+    // 会员专属节点按 userId 判断；未登录时仍沿用原来的登录锁定规则。
+    if (memberExclusive) return !MemberPage.isLoggedIn || !memberIdUnlocked;
     return !MemberPage.isLoggedIn || (!loginFree && !MemberPage.isVip);
   }
 
@@ -2028,12 +2028,12 @@ class _ManualFreeProfilesSheetState
     bool memberExclusive = false,
     bool memberIdUnlocked = false,
   }) {
-    if (memberExclusive && !memberIdUnlocked) {
-      _showMemberIdRequiredMessage();
-      return;
-    }
     if (!MemberPage.isLoggedIn) {
       _showLoginRequiredMessage();
+      return;
+    }
+    if (memberExclusive && !memberIdUnlocked) {
+      _showMemberIdRequiredMessage();
       return;
     }
     if (!loginFree && !MemberPage.isVip) {

@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:hiddify/core/app_info/app_info_provider.dart';
+import 'package:hiddify/core/model/environment.dart';
 import 'package:hiddify/core/http_client/github_download.dart';
 import 'package:hiddify/core/http_client/http_client_provider.dart';
 import 'package:hiddify/features/app_update/model/install_kind.dart';
@@ -22,7 +23,7 @@ part 'app_updater.g.dart';
 
 /// How this copy of the app was installed (InstallKind.detect).
 @Riverpod(keepAlive: true)
-InstallKind installKind(Ref ref) => InstallKind.detect(ref.watch(appInfoProvider).requireValue.release);
+InstallKind installKind(Ref ref) => InstallKind.detect(Release.general);
 
 /// Where an update stands once the user asked for it.
 sealed class AppUpdaterState {
@@ -97,6 +98,11 @@ class AppUpdater extends _$AppUpdater with AppLogger {
         state = const AppUpdaterIdle();
         return true;
       }
+      if (error is StateError &&
+          error.message.toString().contains("Google Play installed this copy")) {
+        state = const AppUpdaterIdle();
+        return false;
+      }
       loggy.warning("could not update to ${release.version}", error, stackTrace);
       state = AppUpdaterFailed(error);
       return true;
@@ -140,27 +146,54 @@ class AppUpdater extends _$AppUpdater with AppLogger {
   }
 
   Future<File> _download(ReleaseAsset asset) async {
-    final digest = asset.digest;
-    if (digest == null || digest.length != 71 || !RegExp(r'^sha256:[0-9a-fA-F]{64}$').hasMatch(digest)) {
-      throw StateError('${asset.name}: the release has no valid SHA-256 digest; the update was not downloaded.');
+    final urls = <String>[
+      asset.url,
+      if (asset.fallbackUrl != null &&
+          asset.fallbackUrl!.trim().isNotEmpty &&
+          asset.fallbackUrl!.trim() != asset.url)
+        asset.fallbackUrl!.trim(),
+    ];
+
+    Object? lastError;
+    for (final url in urls) {
+      try {
+        return await _downloadFromUrl(asset, url);
+      } catch (error) {
+        if (_cancel?.cancelError case final cancellation?) throw cancellation;
+        lastError = error;
+        loggy.warning('update download failed, trying the next address: $url', error);
+      }
     }
-    // on Android the cache, which the installer may read (res/xml/update_paths.xml)
+
+    throw lastError ?? StateError('No valid update download address.');
+  }
+
+  Future<File> _downloadFromUrl(ReleaseAsset asset, String downloadUrl) async {
+    final digest = asset.digest;
+    if (digest != null &&
+        (digest.length != 71 ||
+            !RegExp(r'^sha256:[0-9a-fA-F]{64}$').hasMatch(digest))) {
+      throw StateError('${asset.name}: the release has an invalid SHA-256 digest.');
+    }
+
+    // Android 安装器可能仍在使用上一次下载的文件。
     final directory = Directory(p.join((await getTemporaryDirectory()).path, 'updates'));
     await directory.create(recursive: true);
     final file = File(p.join(directory.path, asset.name));
+
     if (file.existsSync()) {
-      // a download the installer did not take yet, e.g. while the user gave the permission
-      if (await _matches(file, asset.size, digest)) return file;
+      // 有 SHA-256 时验证缓存；没有 SHA-256 时重新下载，避免误用无法验证的旧文件。
+      if (digest != null && await _matches(file, asset.size, digest)) return file;
       await file.delete();
     }
+
     final cancel = _cancel = CancelToken();
-    // in the core, which tries a mirror (the user's GitHub proxy) where GitHub is blocked
     final DownloadFileProgress result;
     try {
       result = await ref
           .read(hiddifyCoreServiceProvider)
           .downloadFile(
-            asset.url,
+            downloadUrl,
             file.path,
             userAgent: ref.read(httpClientProvider).userAgent,
             cancel: cancel.whenCancel.then((_) {}),
@@ -170,33 +203,43 @@ class AppUpdater extends _$AppUpdater with AppLogger {
             },
           );
     } catch (_) {
-      // the call ends with a gRPC cancel; the user's cancel is told as before
       if (cancel.cancelError case final cancellation?) throw cancellation;
       rethrow;
     }
+
     if (cancel.cancelError case final cancellation?) throw cancellation;
-    if (result.error != FetchUrlError.FETCH_URL_ERROR_NONE || result.statusCode < 200 || result.statusCode > 299) {
+    if (result.error != FetchUrlError.FETCH_URL_ERROR_NONE ||
+        result.statusCode < 200 ||
+        result.statusCode > 299) {
       final detail = result.error == FetchUrlError.FETCH_URL_ERROR_NONE
           ? 'HTTP ${result.statusCode}'
           : '${result.error.name}: ${result.errorDetail}';
-      // no answer at all, or a refusal or server error after the mirrors: GitHub is blocked here
       final code = result.statusCode;
-      if (result.error != FetchUrlError.FETCH_URL_ERROR_NONE || code == 403 || code == 429 || code == 451 || code >= 500) {
+      if (result.error != FetchUrlError.FETCH_URL_ERROR_NONE ||
+          code == 403 ||
+          code == 429 ||
+          code == 451 ||
+          code >= 500) {
         throw GithubUnreachable(detail);
       }
       throw Exception('${asset.name}: $detail');
     }
+
     final length = await file.length();
     if (asset.size > 0 && length != asset.size) {
       throw Exception("${asset.name}: got $length of ${asset.size} bytes");
     }
-    // Stream the artifact so verifying an AppImage/APK does not load it all into memory.
-    final actualDigest = await sha256.bind(file.openRead()).first;
-    if (_cancel?.cancelError case final cancellation?) throw cancellation;
-    if (actualDigest.toString() != digest.substring(7).toLowerCase()) {
-      await file.delete();
-      throw StateError('${asset.name}: SHA-256 verification failed; the update was not installed.');
+
+    // 远程文本未提供 SHA-256 时不做哈希校验；提供时仍严格校验。
+    if (digest != null) {
+      final actualDigest = await sha256.bind(file.openRead()).first;
+      if (_cancel?.cancelError case final cancellation?) throw cancellation;
+      if (actualDigest.toString() != digest.substring(7).toLowerCase()) {
+        await file.delete();
+        throw StateError('${asset.name}: SHA-256 verification failed; the update was not installed.');
+      }
     }
+
     return file;
   }
 

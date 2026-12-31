@@ -224,7 +224,7 @@ class MemberPage {
   // 判断解码后的内容是否像有效的远程配置。
   static bool isValidConfigContent(String content) {
     return RegExp(
-      r'<(peizi|yumin|website)>|show_member_center\s*={1,3}',
+      r'<(peizi|yumin|website|app)>|show_member_center\s*={1,3}',
       caseSensitive: false,
     ).hasMatch(content);
   }
@@ -575,7 +575,7 @@ static Future<Map<String, String>?> getRemoteAppUpdateConfig() async {
     debugPrint('远程 APP 更新配置读取成功：版本 ${result['版本号']}');
     return result;
   } catch (error, stackTrace) {
-    debugPrint('读取远程 APP 更新配置失败：$error\\n$stackTrace');
+    debugPrint('读取远程 APP 更新配置失败：$error\n$stackTrace');
     return null;
   }
 }

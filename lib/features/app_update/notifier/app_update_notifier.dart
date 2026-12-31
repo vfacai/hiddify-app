@@ -8,6 +8,7 @@ import 'package:hiddify/features/app_update/data/app_update_data_providers.dart'
 import 'package:hiddify/features/app_update/model/app_update_failure.dart';
 import 'package:hiddify/features/app_update/model/remote_version_entity.dart';
 import 'package:hiddify/features/app_update/notifier/app_update_state.dart';
+import 'package:hiddify/features/member/member_page.dart';
 import 'package:hiddify/utils/utils.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:upgrader/upgrader.dart';
@@ -45,43 +46,87 @@ class AppUpdateNotifier extends _$AppUpdateNotifier with AppLogger {
     defaultValue: null,
   );
 
+  Version _parseRemoteVersion(String value) {
+    final normalized = value.trim().replaceFirst(RegExp(r'^[vV]'), '');
+    final match = RegExp(
+      r'^(\d+(?:\.\d+)*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$',
+    ).firstMatch(normalized);
+    if (match == null) {
+      throw FormatException('Invalid version: $value');
+    }
+
+    final parts = match.group(1)!.split('.');
+    while (parts.length < 3) {
+      parts.add('0');
+    }
+
+    return Version.parse(
+      '\${parts.join('.')}\${match.group(2) ?? ''}\${match.group(3) ?? ''}',
+    );
+  }
+
   Future<AppUpdateState> check() async {
     loggy.debug("checking for update");
     state = const AppUpdateState.checking();
+
     final appInfo = ref.read(appInfoProvider).requireValue;
     if (!appInfo.release.allowCustomUpdateChecker) {
-      loggy.debug("custom update checkers are not allowed for [${appInfo.release.name}] release");
+      loggy.debug("custom update checkers are not allowed for [\${appInfo.release.name}] release");
       return state = const AppUpdateState.disabled();
     }
-    return ref
-        .read(appUpdateRepositoryProvider)
-        .getLatestVersion(includePreReleases: ref.read(Preferences.betaUpdates))
-        .match(
-          (err) {
-            loggy.warning("failed to get latest version", err);
-            return state = AppUpdateState.error(err);
-          },
-          (remote) {
-            try {
-              final latestVersion = Version.parse(remote.version);
-              final currentVersion = Version.parse(appInfo.version);
-              if (latestVersion > currentVersion) {
-                if (remote.version == _ignoreReleasePref.read()) {
-                  loggy.debug("ignored release [${remote.version}]");
-                  return state = AppUpdateStateIgnored(remote);
-                }
-                loggy.debug("new version available: $remote");
-                return state = AppUpdateState.available(remote);
-              }
-              loggy.info("already using latest version[$currentVersion], remote: [${remote.version}]");
-              return state = const AppUpdateState.notAvailable();
-            } catch (error, stackTrace) {
-              loggy.warning("error parsing versions", error, stackTrace);
-              return state = AppUpdateState.error(AppUpdateFailure.unexpected(error, stackTrace));
-            }
-          },
-        )
-        .run();
+
+    try {
+      // 更新信息统一从 config.txt 的 <app> 区块获取，不再请求 GitHub Releases。
+      final config = await MemberPage.getRemoteAppUpdateConfig();
+      if (config == null) {
+        throw StateError('无法获取 config.txt 中的 <app> 更新配置');
+      }
+
+      final remoteVersion = (config['版本号'] ?? '').trim();
+      if (remoteVersion.isEmpty) {
+        throw StateError('远程更新配置缺少版本号');
+      }
+
+      final latestVersion = _parseRemoteVersion(remoteVersion);
+      final currentVersion = _parseRemoteVersion(appInfo.version);
+
+      if (latestVersion <= currentVersion) {
+        loggy.info("already using latest version[\$currentVersion], remote: [\$latestVersion]");
+        return state = const AppUpdateState.notAvailable();
+      }
+
+      final forceUpdate = (config['强制更新'] ?? '').trim().toLowerCase() == 'true';
+      final downloadUrl = MemberPage.getRemoteAppUpdateDownloadUrl(config);
+      if (downloadUrl.isEmpty) {
+        throw StateError('远程更新配置没有当前平台可用的下载地址');
+      }
+
+      final remote = RemoteVersionEntity(
+        version: remoteVersion,
+        buildNumber: appInfo.buildNumber,
+        releaseTag: remoteVersion,
+        preRelease: false,
+        url: downloadUrl,
+        publishedAt: DateTime.now(),
+        flavor: appInfo.environment,
+        changelog: (config['更新说明'] ?? '').trim().isEmpty
+            ? null
+            : (config['更新说明'] ?? '').trim(),
+      );
+
+      if (!forceUpdate && remoteVersion == _ignoreReleasePref.read()) {
+        loggy.debug("ignored release [\$remoteVersion]");
+        return state = AppUpdateStateIgnored(remote);
+      }
+
+      loggy.debug("new version available from config.txt: \$remoteVersion");
+      return state = AppUpdateState.available(remote);
+    } catch (error, stackTrace) {
+      loggy.warning("failed to check remote app update config", error, stackTrace);
+      return state = AppUpdateState.error(
+        AppUpdateFailure.unexpected(error, stackTrace),
+      );
+    }
   }
 
   PreferencesEntry<int, dynamic> get _lastCheckPref => PreferencesEntry(

@@ -90,9 +90,6 @@ class MemberPage {
   // 1 = 每天最多注册一个，3 = 每三天最多注册一个；可按需要修改。
   static const int registrationLimitDays = 3;
 
-  // 远程更新配置中的强制更新开关。
-  static bool forceAppUpdate = false;
-
   //日志显示或者隐藏
   static bool showLogs = false;
 

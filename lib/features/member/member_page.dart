@@ -2137,18 +2137,40 @@ class _ManualFreeProfilesSheetState
       );
   }
 
-  // 统一处理付费配置点击：先检查登录；登录可用项目不要求 VIP，其余仍要求 VIP。
+  // 专属定制配置：先展示远程 consent 说明，用户确认后再检查当前账号 ID。
+  void _showCustomProfileContactMessage() {
+    final isChinese = Localizations.localeOf(context).languageCode == 'zh';
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            isChinese
+                ? '该配置为专属定制配置，如有需要，请联系客服定制后再使用。'
+                : 'This is a VIP custom configuration. If you need it, please contact customer support to request customization before using it.',
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+  }
+
+  // 统一处理付费配置点击：先检查登录；订阅专属配置可先展示 consent，再检查账号 ID。
   void _handlePaidProfileTap({
     required bool loginFree,
     required Future<void> Function() addProfile,
     bool memberExclusive = false,
     bool memberIdUnlocked = false,
+    bool memberIdCheckAfterConsent = false,
   }) {
     if (!MemberPage.isLoggedIn) {
       _showLoginRequiredMessage();
       return;
     }
     if (memberExclusive && !memberIdUnlocked) {
+      if (memberIdCheckAfterConsent) {
+        addProfile();
+        return;
+      }
       _showMemberIdRequiredMessage();
       return;
     }
@@ -2180,7 +2202,12 @@ class _ManualFreeProfilesSheetState
           loginFree: loginFree,
           memberExclusive: memberExclusive,
           memberIdUnlocked: memberIdUnlocked,
-          addProfile: () => _addSubscriptionProfile(profile),
+          memberIdCheckAfterConsent: memberExclusive,
+          addProfile: () => _addSubscriptionProfile(
+            profile,
+            checkMemberIdAfterConsent: memberExclusive,
+            memberIdUnlocked: memberIdUnlocked,
+          ),
         ),
         borderRadius: BorderRadius.circular(18),
         child: Container(
@@ -2284,7 +2311,11 @@ class _ManualFreeProfilesSheetState
   }
 
   // 添加订阅：继续使用 Hiddify 原版 addManual 流程。
-  Future<void> _addSubscriptionProfile(FreeProfile profile) async {
+  Future<void> _addSubscriptionProfile(
+    FreeProfile profile, {
+    bool checkMemberIdAfterConsent = false,
+    bool memberIdUnlocked = false,
+  }) async {
     final locale = ref.read(localePreferencesProvider);
     final isFa = locale.name == AppLocale.fa.name;
     final isZh = locale.name.toLowerCase().contains('zh');
@@ -2313,6 +2344,13 @@ class _ManualFreeProfilesSheetState
     );
 
     if (confirmed != true || !mounted) return;
+
+    // 专属定制配置先展示 consent；用户确认后，若当前账号没有匹配 ID，则提示联系客服。
+    if (checkMemberIdAfterConsent && !memberIdUnlocked) {
+      _showCustomProfileContactMessage();
+      return;
+    }
+
     final isChinese = ref.read(localePreferencesProvider).name.startsWith('zh');
     showDialog(
       context: context,

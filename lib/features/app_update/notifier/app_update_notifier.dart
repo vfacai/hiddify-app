@@ -52,7 +52,7 @@ class AppUpdateNotifier extends _$AppUpdateNotifier with AppLogger {
       r'^(\d+(?:\.\d+)*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$',
     ).firstMatch(normalized);
     if (match == null) {
-      throw FormatException('Invalid version: $value');
+      throw FormatException('Invalid version: ' + value);
     }
 
     final parts = match.group(1)!.split('.');
@@ -61,7 +61,7 @@ class AppUpdateNotifier extends _$AppUpdateNotifier with AppLogger {
     }
 
     return Version.parse(
-      '\${parts.join('.')}\${match.group(2) ?? ''}\${match.group(3) ?? ''}',
+      parts.join('.') + (match.group(2) ?? '') + (match.group(3) ?? ''),
     );
   }
 
@@ -71,7 +71,7 @@ class AppUpdateNotifier extends _$AppUpdateNotifier with AppLogger {
 
     final appInfo = ref.read(appInfoProvider).requireValue;
     if (!appInfo.release.allowCustomUpdateChecker) {
-      loggy.debug("custom update checkers are not allowed for [\${appInfo.release.name}] release");
+      loggy.debug("custom update checkers are not allowed for [" + appInfo.release.name + "] release");
       return state = const AppUpdateState.disabled();
     }
 
@@ -91,7 +91,7 @@ class AppUpdateNotifier extends _$AppUpdateNotifier with AppLogger {
       final currentVersion = _parseRemoteVersion(appInfo.version);
 
       if (latestVersion <= currentVersion) {
-        loggy.info("already using latest version[\$currentVersion], remote: [\$latestVersion]");
+        loggy.info("already using latest version[" + currentVersion.toString() + "], remote: [" + latestVersion.toString() + "]");
         return state = const AppUpdateState.notAvailable();
       }
 
@@ -115,11 +115,11 @@ class AppUpdateNotifier extends _$AppUpdateNotifier with AppLogger {
       );
 
       if (!forceUpdate && remoteVersion == _ignoreReleasePref.read()) {
-        loggy.debug("ignored release [\$remoteVersion]");
+        loggy.debug("ignored release [" + remoteVersion + "]");
         return state = AppUpdateStateIgnored(remote);
       }
 
-      loggy.debug("new version available from config.txt: \$remoteVersion");
+      loggy.debug("new version available from config.txt: " + remoteVersion);
       return state = AppUpdateState.available(remote);
     } catch (error, stackTrace) {
       loggy.warning("failed to check remote app update config", error, stackTrace);

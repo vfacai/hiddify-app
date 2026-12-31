@@ -8,7 +8,6 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:package_info_plus/package_info_plus.dart';
 
 import 'package:hiddify/core/http_client/http_client_provider.dart';
 import 'package:hiddify/core/notification/in_app_notification_controller.dart';
@@ -577,6 +576,35 @@ static Future<Map<String, String>?> getRemoteAppUpdateConfig() async {
     return null;
   }
 }
+
+
+  // 根据当前系统读取 <app> 区块对应的平台下载地址，优先使用地址 1。
+  static String getRemoteAppUpdateDownloadUrl(Map<String, String> config) {
+    final platformKey = Platform.isAndroid
+        ? 'Android'
+        : Platform.isWindows
+            ? 'Windows'
+            : Platform.isIOS
+                ? 'iOS'
+                : Platform.isMacOS
+                    ? 'macOS'
+                    : Platform.isLinux
+                        ? 'Linux'
+                        : '';
+
+    if (platformKey.isEmpty) return '';
+
+    final first = (config['${platformKey}下载地址1'] ?? '').trim();
+    final second = (config['${platformKey}下载地址2'] ?? '').trim();
+    final selected = first.isNotEmpty ? first : second;
+
+    final uri = Uri.tryParse(selected);
+    if (uri == null || (uri.scheme != 'https' && uri.scheme != 'http')) {
+      return '';
+    }
+    return selected;
+  }
+
 
 static String getConfigSection(
   String configContent,
@@ -3919,265 +3947,6 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
   }
 
 
-  // ============================================================
-  // 独立 APP 更新功能：只读取 config.txt 的 <app> 区块，不影响原有更新系统。
-  // ============================================================
-
-  int _compareAppVersions(String remote, String current) {
-    List<int> parts(String value) => value
-        .trim()
-        .replaceFirst(RegExp(r'^[vV]'), '')
-        .split(RegExp(r'[.+-]'))
-        .map((part) => int.tryParse(part) ?? 0)
-        .toList();
-
-    final left = parts(remote);
-    final right = parts(current);
-    final length = math.max(left.length, right.length);
-    for (var i = 0; i < length; i++) {
-      final a = i < left.length ? left[i] : 0;
-      final b = i < right.length ? right[i] : 0;
-      if (a != b) return a.compareTo(b);
-    }
-    return 0;
-  }
-
-  String _appUpdateDownloadUrl(Map<String, String> config) {
-    String platformKey;
-    if (Platform.isAndroid) {
-      platformKey = 'Android';
-    } else if (Platform.isWindows) {
-      platformKey = 'Windows';
-    } else if (Platform.isIOS) {
-      platformKey = 'iOS';
-    } else if (Platform.isMacOS) {
-      platformKey = 'macOS';
-    } else if (Platform.isLinux) {
-      platformKey = 'Linux';
-    } else {
-      return '';
-    }
-
-    final first = (config['${platformKey}下载地址1'] ?? '').trim();
-    final second = (config['${platformKey}下载地址2'] ?? '').trim();
-    return first.isNotEmpty ? first : second;
-  }
-
-  Future<void> _checkRemoteAppUpdate() async {
-    if (_busy) return;
-    if (mounted) setState(() => _busy = true);
-
-    try {
-      final config = await MemberPage.getRemoteAppUpdateConfig();
-      if (!mounted) return;
-      if (config == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(_t('获取更新信息失败，请检查网络或 config.txt。', 'Could not get update information. Check your network or config.txt.'))),
-        );
-        return;
-      }
-
-      final remoteVersion = (config['版本号'] ?? '').trim();
-      final packageInfo = await PackageInfo.fromPlatform();
-      if (!mounted) return;
-      final currentVersion = packageInfo.version;
-      final hasUpdate = _compareAppVersions(remoteVersion, currentVersion) > 0;
-      final forceUpdate = (config['强制更新'] ?? '').trim().toLowerCase() == 'true';
-      final changelog = (config['更新说明'] ?? '').trim();
-      final downloadUrl = _appUpdateDownloadUrl(config);
-
-      if (!hasUpdate) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(_t('当前已是最新版本（$currentVersion）。', 'You are using the latest version ($currentVersion).'))),
-        );
-        return;
-      }
-
-      await showDialog<void>(
-        context: context,
-        barrierDismissible: !forceUpdate,
-        builder: (dialogContext) => PopScope(
-          canPop: !forceUpdate,
-          child: AlertDialog(
-            title: Row(
-              children: [
-                Icon(Icons.system_update_rounded, color: Theme.of(dialogContext).colorScheme.primary),
-                const SizedBox(width: 9),
-                Expanded(child: Text(_t('发现新版本', 'Update available'))),
-              ],
-            ),
-            content: SizedBox(
-              width: 420,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('${_t('当前版本', 'Current version')}：$currentVersion'),
-                    const SizedBox(height: 5),
-                    Text('${_t('最新版本', 'Latest version')}：$remoteVersion',
-                        style: const TextStyle(fontWeight: FontWeight.w700)),
-                    if (forceUpdate) ...[
-                      const SizedBox(height: 9),
-                      Text(_t('此版本为强制更新，请更新后继续使用。', 'This update is required. Please update to continue.'),
-                          style: TextStyle(color: Theme.of(dialogContext).colorScheme.error)),
-                    ],
-                    if (changelog.isNotEmpty) ...[
-                      const SizedBox(height: 16),
-                      Text(_t('更新内容', 'What’s new'),
-                          style: const TextStyle(fontWeight: FontWeight.w700)),
-                      const SizedBox(height: 6),
-                      Text(changelog),
-                    ],
-                    if (downloadUrl.isEmpty) ...[
-                      const SizedBox(height: 12),
-                      Text(_t('当前平台暂未配置下载地址。', 'No download URL is configured for this platform.')),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-            actions: [
-              if (!forceUpdate)
-                TextButton(
-                  onPressed: () => Navigator.of(dialogContext).pop(),
-                  child: Text(_t('稍后', 'Later')),
-                ),
-              TextButton(
-                onPressed: downloadUrl.isEmpty
-                    ? null
-                    : () async {
-                        await _openUrl(downloadUrl);
-                      },
-                child: Text(_t('打开下载地址', 'Open download link')),
-              ),
-              FilledButton.icon(
-                onPressed: downloadUrl.isEmpty
-                    ? null
-                    : () async {
-                        Navigator.of(dialogContext).pop();
-                        await _downloadAndInstallAppUpdate(downloadUrl);
-                      },
-                icon: const Icon(Icons.download_rounded),
-                label: Text(_t('立即更新', 'Update now')),
-              ),
-            ],
-          ),
-        ),
-      );
-    } catch (error, stackTrace) {
-      debugPrint('检查 APP 更新失败：$error\n$stackTrace');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${_t('检查更新失败', 'Update check failed')}：$error')),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _downloadAndInstallAppUpdate(String downloadUrl) async {
-    final uri = Uri.tryParse(downloadUrl);
-    if (uri == null || (uri.scheme != 'https' && uri.scheme != 'http')) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(_t('下载地址无效。', 'The download URL is invalid.'))),
-        );
-      }
-      return;
-    }
-
-    // iOS 不允许应用自行安装下载的 IPA，直接打开配置的商店/下载页面。
-    if (Platform.isIOS) {
-      await _openUrl(downloadUrl);
-      return;
-    }
-
-    String extension;
-    if (Platform.isAndroid) {
-      extension = '.apk';
-    } else if (Platform.isWindows) {
-      extension = '.exe';
-    } else if (Platform.isMacOS) {
-      extension = '.dmg';
-    } else if (Platform.isLinux) {
-      extension = uri.path.toLowerCase().endsWith('.appimage') ? '.AppImage' : '.deb';
-    } else {
-      await _openUrl(downloadUrl);
-      return;
-    }
-
-    final directory = Directory(p.join((await getTemporaryDirectory()).path, 'hiya-app-update'));
-    await directory.create(recursive: true);
-    final file = File(p.join(directory.path, 'HiYaVPN-update$extension'));
-
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) => const AlertDialog(
-        content: Row(
-          children: [
-            SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)),
-            SizedBox(width: 14),
-            Expanded(child: Text('正在下载更新，请稍候…')),
-          ],
-        ),
-      ),
-    );
-
-    try {
-      final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
-      try {
-        final request = await client.getUrl(uri).timeout(const Duration(seconds: 30));
-        final response = await request.close().timeout(const Duration(seconds: 30));
-        if (response.statusCode < 200 || response.statusCode >= 300) {
-          throw HttpException('HTTP ${response.statusCode}', uri: uri);
-        }
-        await response.pipe(file.openWrite()).timeout(const Duration(minutes: 5));
-      } finally {
-        client.close(force: true);
-      }
-
-      if (mounted && Navigator.of(context).canPop()) {
-        Navigator.of(context).pop();
-      }
-
-      if (Platform.isAndroid) {
-        const platform = MethodChannel('com.hiddify.app/platform');
-        final result = await platform.invokeMethod<String>('install_apk', file.path);
-        if (result == 'store') {
-          await _openUrl(downloadUrl);
-        } else if (result == 'permission' && mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(_t('请允许安装未知来源应用，然后再次点击更新。', 'Allow this app to install unknown apps, then tap Update again.'))),
-          );
-        }
-      } else if (Platform.isWindows) {
-        await Process.start(file.path, const [], mode: ProcessStartMode.detached);
-      } else if (Platform.isMacOS) {
-        await Process.start('open', [file.path], mode: ProcessStartMode.detached);
-      } else if (Platform.isLinux) {
-        await Process.start('xdg-open', [file.path], mode: ProcessStartMode.detached);
-      }
-    } catch (error, stackTrace) {
-      debugPrint('下载或启动 APP 更新失败：$error\n$stackTrace');
-      if (mounted && Navigator.of(context).canPop()) {
-        Navigator.of(context).pop();
-      }
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${_t('下载或启动更新失败', 'Could not download or start the update')}：$error')),
-        );
-      }
-    }
-  }
-
-  Future<void> _openUrl(String value) async {
-    final uri = Uri.tryParse(value);
-    if (uri == null || !uri.hasScheme) return;
-    await launchUrl(uri, mode: LaunchMode.externalApplication);
-  }
 
   Widget _field(
     TextEditingController controller,
@@ -6424,11 +6193,6 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
         centerTitle: true,
         title: Text(_t('个人中心', 'Member Center')),
         actions: [
-          IconButton(
-            tooltip: _t('检查 APP 更新', 'Check for app updates'),
-            onPressed: _busy ? null : _checkRemoteAppUpdate,
-            icon: const Icon(Icons.system_update_alt_rounded),
-          ),
           if (_loggedIn)
             IconButton(
               tooltip: _t('刷新会员资料', 'Refresh member profile'),

@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show kDebugMode, visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -527,7 +527,12 @@ static Future<Map<String, dynamic>?> probeRemoteDomain(
 // 获取远程 APP 更新配置
 // 从现有 config.txt 的 <app> 区块读取版本号、更新说明和各平台下载地址。
 // ============================================================
+@visibleForTesting
+static Future<Map<String, String>?> Function()? appUpdateConfigLoaderOverrideForTesting;
+
 static Future<Map<String, String>?> getRemoteAppUpdateConfig() async {
+  final testLoader = appUpdateConfigLoaderOverrideForTesting;
+  if (testLoader != null) return testLoader();
   try {
     // 更新检测时重新获取远程配置，确保使用最新的版本信息。
     await fetchRemoteConfig(forceRefresh: true);

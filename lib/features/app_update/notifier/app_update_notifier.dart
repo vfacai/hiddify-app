@@ -1,5 +1,4 @@
 import 'package:hiddify/core/app_info/app_info_provider.dart';
-import 'package:hiddify/core/localization/locale_preferences.dart';
 import 'package:hiddify/core/model/environment.dart';
 import 'package:hiddify/core/preferences/general_preferences.dart';
 import 'package:hiddify/core/preferences/preferences_provider.dart';
@@ -172,8 +171,7 @@ class AppUpdateNotifier extends _$AppUpdateNotifier with AppLogger {
     defaultValue: 0,
   );
 
-  /// Outside a store, at most once a day and unless the user turned it off: the release this copy
-  /// can update to, when there is one the user did not ignore.
+  /// 启动时自动检测更新；是否检测仍由用户的自动检测设置和每日检测间隔控制。
   Future<RemoteVersionEntity?> checkOnStart() async {
     if (!ref.read(Preferences.autoCheckUpdates)) return null;
     final now = DateTime.now().millisecondsSinceEpoch;

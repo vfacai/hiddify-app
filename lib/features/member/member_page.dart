@@ -523,6 +523,60 @@ static Future<Map<String, dynamic>?> probeRemoteDomain(
 // 获取指定配置区块
 // ============================================================
 
+// ============================================================
+// 获取远程 APP 更新配置
+// 从现有 config.txt 的 <app> 区块读取版本号、更新说明和各平台下载地址。
+// ============================================================
+static Future<Map<String, String>?> getRemoteAppUpdateConfig() async {
+  try {
+    // 更新检测时重新获取远程配置，确保使用最新的版本信息。
+    await fetchRemoteConfig(forceRefresh: true);
+
+    final cache = await readConfigCache();
+    if (cache == null) {
+      debugPrint('没有可用的远程配置缓存，无法检测 APP 更新');
+      return null;
+    }
+
+    final appSection = getConfigSection(cache.content, 'app');
+    if (appSection.isEmpty) {
+      debugPrint('远程 config.txt 中没有找到 <app> 区块');
+      return null;
+    }
+
+    final result = <String, String>{};
+
+    for (final line in appSection.split(RegExp(r'\\r?\\n'))) {
+      final text = line.trim();
+      if (text.isEmpty) continue;
+
+      final separator = text.indexOf(':');
+      if (separator <= 0) continue;
+
+      final key = text.substring(0, separator).trim();
+      var value = text.substring(separator + 1).trim();
+
+      // 去掉每条配置末尾的分号。
+      if (value.endsWith(';')) {
+        value = value.substring(0, value.length - 1).trim();
+      }
+
+      result[key] = value;
+    }
+
+    if ((result['版本号'] ?? '').isEmpty) {
+      debugPrint('远程 APP 更新配置缺少版本号');
+      return null;
+    }
+
+    debugPrint('远程 APP 更新配置读取成功：版本 ${result['版本号']}');
+    return result;
+  } catch (error, stackTrace) {
+    debugPrint('读取远程 APP 更新配置失败：$error\\n$stackTrace');
+    return null;
+  }
+}
+
 static String getConfigSection(
   String configContent,
   String sectionName,

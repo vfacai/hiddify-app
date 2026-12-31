@@ -186,6 +186,8 @@ class AppUpdateNotifier extends _$AppUpdateNotifier with AppLogger {
   }
 
   Future<void> ignoreRelease(RemoteVersionEntity version) async {
+    // 强制更新版本不允许加入忽略列表。
+    if (MemberPage.forceAppUpdate) return;
     loggy.debug("ignoring release [${version.version}]");
     await _ignoreReleasePref.write(version.version);
     state = AppUpdateStateIgnored(version);

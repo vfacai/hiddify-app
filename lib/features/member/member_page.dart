@@ -682,10 +682,11 @@ static Future<String> replaceSubscriptionDomain(
   String originalUrl,
 ) async {
 
+/*
   if (originalUrl.isEmpty || domainReplacementRules.isEmpty) {
     return originalUrl;
   }
-
+*/
 
   String replacedUrl = originalUrl;
 

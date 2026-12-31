@@ -29,33 +29,24 @@ abstract class RemoteVersionEntity with _$RemoteVersionEntity {
 
 /// A file of a release: an installer or a package.
 class ReleaseAsset {
-  const ReleaseAsset({
-    required this.name,
-    required this.url,
-    required this.size,
-    this.digest,
-    this.fallbackUrl,
-  });
+  const ReleaseAsset({required this.name, required this.url, required this.size, this.digest});
 
   final String name;
 
-  /// Primary download address.
+  /// Where it downloads from.
   final String url;
-
-  /// Optional second address, tried when the primary address fails.
-  final String? fallbackUrl;
 
   /// Bytes; 0 when the release does not say.
   final int size;
 
-  /// Optional SHA-256 digest, such as `sha256:<hex>`.
-  /// When supplied, the downloaded file is checked before installation.
+  /// GitHub's release-asset digest, such as `sha256:<hex>`.
+  /// This trusts the HTTPS release metadata; it is not a publisher signature.
   final String? digest;
 
   @override
   bool operator ==(Object other) =>
-      other is ReleaseAsset && other.name == name && other.url == url && other.fallbackUrl == fallbackUrl && other.size == size && other.digest == digest;
+      other is ReleaseAsset && other.name == name && other.url == url && other.size == size && other.digest == digest;
 
   @override
-  int get hashCode => Object.hash(name, url, fallbackUrl, size, digest);
+  int get hashCode => Object.hash(name, url, size, digest);
 }

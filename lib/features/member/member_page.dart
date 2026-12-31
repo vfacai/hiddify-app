@@ -3953,6 +3953,13 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
 
 
 
+  // 打开外部网页或支付链接。
+  Future<void> _openUrl(String value) async {
+    final uri = Uri.tryParse(value.trim());
+    if (uri == null || !uri.hasScheme) return;
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
   Widget _field(
     TextEditingController controller,
     String label, {

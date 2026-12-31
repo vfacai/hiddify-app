@@ -549,7 +549,7 @@ static Future<Map<String, String>?> getRemoteAppUpdateConfig() async {
 
     final result = <String, String>{};
 
-    for (final line in appSection.split(RegExp(r'\\r?\\n'))) {
+    for (final line in appSection.split(RegExp(r'\r?\n'))) {
       final text = line.trim();
       if (text.isEmpty) continue;
 

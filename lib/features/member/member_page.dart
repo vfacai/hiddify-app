@@ -812,14 +812,15 @@ static Future<String> replaceSubscriptionDomain(
 static Future<String> replaceUserVariables(String originalUrl) async {
   // 先判断原 URL 是否包含用户参数。
   final hasUserVariables =
-      originalUrl.contains('【VIP') ||
       originalUrl.contains('【会员') ||
       originalUrl.contains('VIP]') ||
       originalUrl.contains('【vip') ||
-      originalUrl.contains('{VIP}') ||
-      originalUrl.contains('{USER_ID}') ||
-      originalUrl.contains('{USER_EMAIL}') ||
-      originalUrl.contains('{INVITE_CODE}');
+      originalUrl.contains('{vip}') ||
+      originalUrl.contains('{id}') ||
+      originalUrl.contains('{ID}') ||
+      originalUrl.contains('{user_id}') ||
+      originalUrl.contains('{user_email}') ||
+      originalUrl.contains('{invite_code}');
 
 
   // 包含用户参数且不是 VIP，就等待用户确认。
@@ -869,9 +870,13 @@ static Future<String> replaceUserVariables(String originalUrl) async {
   // VIP 正常替换用户参数。
   String result = originalUrl;
   result = result.replaceAll('{VIP}', '');
-  result = result.replaceAll('{USER_ID}', userId);
-  result = result.replaceAll('{USER_EMAIL}', userEmail);
-  result = result.replaceAll('{INVITE_CODE}', inviteCode);
+  result = result.replaceAll('{user_id}', userId);
+  result = result.replaceAll('{id}', userId);
+  result = result.replaceAll('{ID}', userId);
+  result = result.replaceAll('{email}', userEmail);  
+  result = result.replaceAll('{user_email}', userEmail);
+  result = result.replaceAll('{invite_code}', inviteCode);
+  result = result.replaceAll('{sjc}', Date.now().toString()); //时间戳
   result = result.replaceAll('{', '');
   result = result.replaceAll('}', '');
   result = result.replaceAll(RegExp(r'【[^】]*】'), '');

@@ -2166,6 +2166,7 @@ class _ManualFreeProfilesSheetState
     bool memberExclusive = false,
     bool memberIdUnlocked = false,
     bool memberIdCheckAfterConsent = false,
+    bool vipCheckAfterConsent = false,
   }) {
     if (!MemberPage.isLoggedIn) {
       _showLoginRequiredMessage();
@@ -2179,7 +2180,7 @@ class _ManualFreeProfilesSheetState
       _showMemberIdRequiredMessage();
       return;
     }
-    if (!loginFree && !MemberPage.isVip) {
+    if (!loginFree && !MemberPage.isVip && !vipCheckAfterConsent) {
       _showVipRequiredMessage();
       return;
     }
@@ -2208,10 +2209,12 @@ class _ManualFreeProfilesSheetState
           memberExclusive: memberExclusive,
           memberIdUnlocked: memberIdUnlocked,
           memberIdCheckAfterConsent: memberExclusive,
+          vipCheckAfterConsent: true,
           addProfile: () => _addSubscriptionProfile(
             profile,
             checkMemberIdAfterConsent: memberExclusive,
             memberIdUnlocked: memberIdUnlocked,
+            checkVipAfterConsent: !loginFree,
           ),
         ),
         borderRadius: BorderRadius.circular(18),
@@ -2320,6 +2323,7 @@ class _ManualFreeProfilesSheetState
     FreeProfile profile, {
     bool checkMemberIdAfterConsent = false,
     bool memberIdUnlocked = false,
+    bool checkVipAfterConsent = false,
   }) async {
     final locale = ref.read(localePreferencesProvider);
     final isFa = locale.name == AppLocale.fa.name;
@@ -2353,6 +2357,12 @@ class _ManualFreeProfilesSheetState
     // 专属定制配置先展示 consent；用户确认后，若当前账号没有匹配 ID，则提示联系客服。
     if (checkMemberIdAfterConsent && !memberIdUnlocked) {
       _showCustomProfileContactMessage();
+      return;
+    }
+
+    // 付费订阅先展示 consent；用户确认后再检查 VIP 权限。
+    if (checkVipAfterConsent && !MemberPage.isVip) {
+      await _showVipRequiredMessage();
       return;
     }
 

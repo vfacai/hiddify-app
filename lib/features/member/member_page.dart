@@ -124,6 +124,10 @@ class MemberPage {
   static String announcementContent = '';
   // 多个版本条件使用 | 分隔；同一组条件必须全部满足。
   static List<String> announcementVersionConditions = [];
+  // 公告显示间隔，单位小时；0 表示每次启动均可显示。
+  static int announcementDisplayIntervalHours = 0;
+  static const String _announcementLastShownKey = 'announcement_last_shown_at';
+  static const String _announcementLastSignatureKey = 'announcement_last_signature';
   static Future<String>? _appVersionFuture;
   // 同一次启动只弹出一次，避免缓存解析和后台刷新重复弹窗。
   static bool _announcementDialogScheduled = false;
@@ -216,7 +220,34 @@ class MemberPage {
           return;
         }
 
+        // 按公告标题和内容生成标识；公告内容更新后允许立即重新显示。
+        final announcementSignature = base64Url.encode(
+          utf8.encode('${announcementTitle.trim()}\\n${announcementContent.trim()}'),
+        );
+        final prefs = await SharedPreferences.getInstance();
+        final lastSignature = prefs.getString(_announcementLastSignatureKey) ?? '';
+        final lastShownAt = prefs.getInt(_announcementLastShownKey) ?? 0;
+        final intervalHours = announcementDisplayIntervalHours;
+        if (intervalHours > 0 &&
+            lastSignature == announcementSignature &&
+            lastShownAt > 0 &&
+            DateTime.now().millisecondsSinceEpoch - lastShownAt <
+                Duration(hours: intervalHours).inMilliseconds) {
+          final nextAllowedAt = DateTime.fromMillisecondsSinceEpoch(lastShownAt)
+              .add(Duration(hours: intervalHours));
+          debugPrint('公告处于显示间隔内，下次显示时间：$nextAllowedAt');
+          return;
+        }
+
         _announcementDialogShown = true;
+        await prefs.setInt(
+          _announcementLastShownKey,
+          DateTime.now().millisecondsSinceEpoch,
+        );
+        await prefs.setString(
+          _announcementLastSignatureKey,
+          announcementSignature,
+        );
         final isChinese = Localizations.localeOf(context).languageCode == 'zh';
         await showDialog<void>(
           context: context,
@@ -994,9 +1025,21 @@ static void parseRemoteConfig(
       .where((condition) => condition.isNotEmpty)
       .toList();
 
+  // 解析公告显示间隔，单位小时；未配置或无效时默认为 0（每次启动可显示）。
+  final announcementIntervalValue = configContent
+      .split(RegExp(r'\\r?\\n'))
+      .map((line) => readConfigValue(line, '显示间隔'))
+      .firstWhere((value) => value.isNotEmpty, orElse: () => '');
+  announcementDisplayIntervalHours =
+      int.tryParse(announcementIntervalValue) ?? 0;
+  if (announcementDisplayIntervalHours < 0) {
+    announcementDisplayIntervalHours = 0;
+  }
+
   debugPrint('公告开关：$announcementEnabled');
   debugPrint('公告标题：$announcementTitle');
   debugPrint('公告版本条件：$announcementVersionConditions');
+  debugPrint('公告显示间隔：${announcementDisplayIntervalHours}小时');
 
 
 

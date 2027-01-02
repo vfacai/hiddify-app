@@ -73,30 +73,38 @@ class ProfilesModal extends HookConsumerWidget {
                   right: 16,
                   child: Padding(
                     padding: const EdgeInsets.only(bottom: 8),
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      alignment: WrapAlignment.center,
-                      crossAxisAlignment: WrapCrossAlignment.center,
+                    child: Row(
                       children: [
-                        FilledButton.icon(
-                          label: Text(t.common.sort, maxLines: 1, overflow: TextOverflow.ellipsis),
-                          icon: const Icon(Icons.sort_rounded),
-                          onPressed: () => ref.read(dialogNotifierProvider.notifier).showSortProfiles(),
-                        ),
-                        FilledButton.icon(
-                          label: Text(
-                            t.pages.profiles.updateSubscriptions,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                        Expanded(
+                          child: FilledButton.icon(
+                            label: Text(t.common.sort, maxLines: 1, overflow: TextOverflow.ellipsis),
+                            icon: const Icon(Icons.sort_rounded),
+                            onPressed: () => ref.read(dialogNotifierProvider.notifier).showSortProfiles(),
                           ),
-                          icon: const Icon(Icons.sync_rounded),
-                          onPressed: () => startProfilesUpdate(ref),
                         ),
-                        FilledButton.icon(
-                          label: Text('删除全部', maxLines: 1, overflow: TextOverflow.ellipsis),
-                          icon: const Icon(Icons.delete_forever_rounded),
-                          onPressed: () => _deleteAllProfiles(ref),
+                        const Gap(6),
+                        Expanded(
+                          child: FilledButton.icon(
+                            label: Text(
+                              t.pages.profiles.updateSubscriptions,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            icon: const Icon(Icons.sync_rounded),
+                            onPressed: () => startProfilesUpdate(ref),
+                          ),
+                        ),
+                        const Gap(6),
+                        Expanded(
+                          child: FilledButton.icon(
+                            label: Text('删除全部', maxLines: 1, overflow: TextOverflow.ellipsis),
+                            icon: const Icon(Icons.delete_forever_rounded),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: Theme.of(context).colorScheme.errorContainer,
+                              foregroundColor: Theme.of(context).colorScheme.onErrorContainer,
+                            ),
+                            onPressed: () => _deleteAllProfiles(ref),
+                          ),
                         ),
                       ],
                     ),

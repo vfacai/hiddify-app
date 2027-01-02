@@ -76,7 +76,7 @@ class ConnectionButton extends HookConsumerWidget {
     final killSwitch = ref.watch(ConfigOptions.killSwitchHoldToStop);
     final holdToStop = killSwitch && stop != null;
     final onTap = switch (status) {
-      AsyncData(value: Disconnected()) || AsyncError() => () => _connect(ref),
+      AsyncData(value: Disconnected()) || AsyncError() => () => _connect(context, ref),
       _ when holdToStop =>
         () => ref.read(inAppNotificationControllerProvider).showInfoToast(t.pages.killSwitch.stopHint),
       _ => stop,
@@ -216,14 +216,13 @@ class ConnectionButton extends HookConsumerWidget {
   };
 
   /// Connects, or sends the user to add a profile when there is none.
-  Future<void> _connect(WidgetRef ref) async {
+  Future<void> _connect(BuildContext context, WidgetRef ref) async {
     final dialogs = ref.read(dialogNotifierProvider.notifier);
 
     // 没有活动配置时，先尝试自动获取并添加免费配置。
     // 自动流程统一处理 30 秒超时、初始化弹窗关闭和失败后的手动添加入口。
     if (ref.read(activeProfileProvider).value == null) {
-      final context = rootNavKey.currentContext;
-      if (context == null || !context.mounted) return;
+      if (!context.mounted) return;
 
       final added = await MemberPage.initializeAndAddAutoFreeProfile(context, ref);
       if (!added) return;

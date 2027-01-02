@@ -33,7 +33,7 @@ class ProfilesPage extends HookConsumerWidget {
 
   // 删除全部本地配置（订阅和单节点），不影响服务器端数据。
   Future<void> _deleteAllProfiles(WidgetRef ref) async {
-    final profiles = ref.read(profilesNotifierProvider).valueOrNull ?? [];
+    final profiles = ref.read(profilesNotifierProvider).asData?.value ?? [];
     if (profiles.isEmpty) {
       final t = ref.read(translationsProvider).requireValue;
       ref.read(inAppNotificationControllerProvider).showInfoToast(t.common.empty);

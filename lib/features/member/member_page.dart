@@ -706,26 +706,26 @@ static void parseRemoteConfig(
 
   // 解析首页公告。配置项可放在 config.txt 任意位置，也可放在 <gg> 区块内。
   final announcementEnabledValue = configContent
-      .split(RegExp(r'\\r?\\n'))
+      .split(RegExp(r'\r?\n'))
       .map((line) => readConfigValue(line, '公告开关'))
       .firstWhere((value) => value.isNotEmpty, orElse: () => '')
       .toLowerCase();
   announcementEnabled = announcementEnabledValue == 'true';
 
   announcementTitle = configContent
-      .split(RegExp(r'\\r?\\n'))
+      .split(RegExp(r'\r?\n'))
       .map((line) => readConfigValue(line, '公告标题'))
       .firstWhere((value) => value.isNotEmpty, orElse: () => '');
 
   final rawAnnouncementContent = configContent
-      .split(RegExp(r'\\r?\\n'))
+      .split(RegExp(r'\r?\n'))
       .map((line) => readConfigValue(line, '公告内容'))
       .firstWhere((value) => value.isNotEmpty, orElse: () => '');
   announcementContent =
       decodeAnnouncementContentIfBase64(rawAnnouncementContent);
 
   final versionConditionValue = configContent
-      .split(RegExp(r'\\r?\\n'))
+      .split(RegExp(r'\r?\n'))
       .map((line) => readConfigValue(line, '显示版本'))
       .firstWhere((value) => value.isNotEmpty, orElse: () => '');
   announcementVersionConditions = versionConditionValue

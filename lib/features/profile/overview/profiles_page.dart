@@ -31,6 +31,30 @@ class ProfilesPage extends HookConsumerWidget {
     ]);
   }
 
+  // 删除全部本地配置（订阅和单节点），不影响服务器端数据。
+  Future<void> _deleteAllProfiles(WidgetRef ref) async {
+    final profiles = ref.read(profilesNotifierProvider).valueOrNull ?? [];
+    if (profiles.isEmpty) {
+      final t = ref.read(translationsProvider).requireValue;
+      ref.read(inAppNotificationControllerProvider).showInfoToast(t.common.empty);
+      return;
+    }
+
+    final t = ref.read(translationsProvider).requireValue;
+    final isChinese = t.pages.profiles.title == '配置文件';
+    final confirmed = await ref.read(dialogNotifierProvider.notifier).showConfirmation(
+      title: isChinese ? '删除全部配置' : 'Delete all profiles',
+      message: isChinese
+          ? '确定删除全部订阅和单节点配置吗？此操作无法撤销。只会删除本设备上的配置，不会影响会员账号、VIP 或服务器端订阅数据。'
+          : 'Delete all subscriptions and individual profiles? This cannot be undone. Only profiles stored on this device will be deleted; your account, VIP status and server-side subscriptions will not be affected.',
+      icon: Icons.delete_forever_rounded,
+      positiveBtnTxt: isChinese ? '全部删除' : 'Delete all',
+    );
+    if (!confirmed) return;
+
+    await ref.read(profilesNotifierProvider.notifier).deleteProfiles(profiles);
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = ref.watch(translationsProvider).requireValue;
@@ -60,6 +84,11 @@ class ProfilesPage extends HookConsumerWidget {
             onPressed: () => ref.read(dialogNotifierProvider.notifier).showSortProfiles(),
             icon: const Icon(Icons.sort_rounded),
             tooltip: t.common.sort,
+          ),
+          IconButton(
+            onPressed: () => _deleteAllProfiles(ref),
+            icon: const Icon(Icons.delete_forever_rounded),
+            tooltip: t.pages.profiles.title == '配置文件' ? '删除全部配置' : 'Delete all profiles',
           ),
           const Gap(8),
         ],

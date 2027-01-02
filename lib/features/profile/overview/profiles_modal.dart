@@ -61,7 +61,8 @@ class ProfilesModal extends HookConsumerWidget {
             child: Stack(
               children: [
                 ListView.separated(
-                  padding: const EdgeInsets.all(12).copyWith(bottom: 12 + 8 + 32),
+                  // 底部预留两行操作按钮的空间，避免遮挡最后一个订阅或节点。
+                  padding: const EdgeInsets.all(12).copyWith(bottom: 12 + 8 + 112),
                   separatorBuilder: (context, index) => const Gap(12),
                   controller: scrollController,
                   itemBuilder: (context, index) => ProfileTile(key: ValueKey(data[index].id), profile: data[index]),

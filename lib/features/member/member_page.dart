@@ -25,6 +25,9 @@ import 'package:path_provider/path_provider.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:dio/dio.dart' show ResponseType;
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:version/version.dart';
+import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart';
 import 'package:gap/gap.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hiddify/core/router/go_router/go_router_notifier.dart';
@@ -123,6 +126,9 @@ class MemberPage {
   // 多个版本条件使用 | 分隔；同一组条件必须全部满足。
   static List<String> announcementVersionConditions = [];
   static Future<String>? _appVersionFuture;
+  // 同一次启动只弹出一次，避免缓存解析和后台刷新重复弹窗。
+  static bool _announcementDialogScheduled = false;
+  static bool _announcementDialogShown = false;
 
   // 自动识别公告内容是否为 Base64；普通 HTML / 文本保持原样。
   static String decodeAnnouncementContentIfBase64(String content) {
@@ -179,7 +185,76 @@ class MemberPage {
     }
   }
 
-  // 首页调用此方法即可显示公告；公告关闭或版本不匹配时自动隐藏。
+  // 配置解析完成后自动弹出公告，无需首页额外调用。
+  static void showAnnouncementAfterConfigParsed() {
+    if (!announcementEnabled ||
+        announcementContent.trim().isEmpty ||
+        _announcementDialogScheduled ||
+        _announcementDialogShown) {
+      return;
+    }
+
+    _announcementDialogScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      _announcementDialogScheduled = false;
+      if (_announcementDialogShown ||
+          !announcementEnabled ||
+          announcementContent.trim().isEmpty) {
+        return;
+      }
+
+      final context = rootNavKey.currentState?.overlay?.context;
+      if (context == null || !context.mounted) {
+        debugPrint('公告弹窗未显示：导航上下文暂不可用');
+        return;
+      }
+
+      try {
+        _appVersionFuture ??= PackageInfo.fromPlatform().then((info) => info.version);
+        final appVersion = await _appVersionFuture!;
+        if (!context.mounted || !isAnnouncementVisibleForVersion(appVersion)) {
+          debugPrint('当前版本不符合公告显示条件：$appVersion');
+          return;
+        }
+
+        _announcementDialogShown = true;
+        final isChinese = Localizations.localeOf(context).languageCode == 'zh';
+        await showDialog<void>(
+          context: context,
+          useRootNavigator: true,
+          barrierDismissible: true,
+          builder: (dialogContext) {
+            final theme = Theme.of(dialogContext);
+            return AlertDialog(
+              title: announcementTitle.trim().isEmpty
+                  ? null
+                  : Text(announcementTitle),
+              content: ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 420),
+                child: SingleChildScrollView(
+                  child: HtmlWidget(
+                    announcementContent,
+                    textStyle: theme.textTheme.bodyMedium,
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: Text(isChinese ? '我知道了' : 'Got it'),
+                ),
+              ],
+            );
+          },
+        );
+      } catch (error, stackTrace) {
+        _announcementDialogShown = false;
+        debugPrint('显示远程公告失败：$error\\n$stackTrace');
+      }
+    });
+  }
+
+  // 保留公告卡片构建方法，公告弹窗由配置解析完成后自动触发。
   static Widget buildAnnouncementWidget(BuildContext context) {
     if (!announcementEnabled || announcementContent.trim().isEmpty) return const SizedBox.shrink();
     _appVersionFuture ??= PackageInfo.fromPlatform().then((info) => info.version);
@@ -890,6 +965,9 @@ static void parseRemoteConfig(
   debugPrint('手动链接：$manualProfileUrl');
   debugPrint('域名替换规则：$domainReplacementRules');
   debugPrint('付费配置地址：$manualPaidProfilesUrl');
+
+  // 所有远程配置解析完成后，延迟到首帧结束再显示公告。
+  showAnnouncementAfterConfigParsed();
 }
 
 

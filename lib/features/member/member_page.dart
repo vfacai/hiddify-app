@@ -3394,14 +3394,12 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
       // 所有语言请求都携带当前 APP 语言参数。
       final language = ref.read(localePreferencesProvider).name;
       final timestamp = DateTime.now().millisecondsSinceEpoch;
-        debugPrint('语言：$language');
 
       final requestUri = uri.replace(queryParameters: {
         ...uri.queryParameters,
         'lang': language,
         't': timestamp.toString(),
       });
-      debugPrint('链接：$requestUri');
 
       final request = await client.openUrl(
         method,

@@ -3390,18 +3390,19 @@ class _MemberCenterContentState extends ConsumerState<MemberCenterContent> with 
     final client = HttpClient();
     try {
       final uri = Uri.parse(base + path);
-      // 中文请求统一携带 lang=zh，保留接口原有查询参数。
+
+      // 所有语言请求都携带当前 APP 语言参数。
       final language = ref.read(localePreferencesProvider).name;
       final timestamp = DateTime.now().millisecondsSinceEpoch;
+        debugPrint('语言：$language');
 
-      final requestUri = _isChinese
-          ? uri.replace(queryParameters: {
-              ...uri.queryParameters,
-              'lang': language,
-              't': timestamp.toString(),
-              //'lang': 'zh',
-            })
-          : uri;
+      final requestUri = uri.replace(queryParameters: {
+        ...uri.queryParameters,
+        'lang': language,
+        't': timestamp.toString(),
+      });
+      debugPrint('链接：$requestUri');
+
       final request = await client.openUrl(
         method,
         requestUri,

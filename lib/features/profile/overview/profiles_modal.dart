@@ -2,6 +2,7 @@ import 'package:gap/gap.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hiddify/core/localization/translations.dart';
 import 'package:hiddify/core/model/failures.dart';
+import 'package:hiddify/core/notification/in_app_notification_controller.dart';
 import 'package:hiddify/core/router/dialog/dialog_notifier.dart';
 import 'package:hiddify/features/profile/overview/profiles_notifier.dart';
 import 'package:hiddify/features/profile/overview/profiles_update_dialog.dart';
@@ -12,6 +13,30 @@ import 'package:material_ui/material_ui.dart';
 
 class ProfilesModal extends HookConsumerWidget {
   const ProfilesModal({super.key});
+
+  // 删除全部本地配置（订阅和单节点），不影响服务器端数据。
+  Future<void> _deleteAllProfiles(WidgetRef ref) async {
+    final profiles = ref.read(profilesNotifierProvider).asData?.value ?? [];
+    if (profiles.isEmpty) {
+      final t = ref.read(translationsProvider).requireValue;
+      ref.read(inAppNotificationControllerProvider).showInfoToast(t.common.empty);
+      return;
+    }
+
+    final t = ref.read(translationsProvider).requireValue;
+    final isChinese = t.pages.profiles.title == '配置文件';
+    final confirmed = await ref.read(dialogNotifierProvider.notifier).showConfirmation(
+      title: isChinese ? '删除全部配置' : 'Delete all profiles',
+      message: isChinese
+          ? '确定删除全部订阅和单节点配置吗？此操作无法撤销。只会删除本设备上的配置，不会影响会员账号、VIP 或服务器端订阅数据。'
+          : 'Delete all subscriptions and individual profiles? This cannot be undone. Only profiles stored on this device will be deleted; your account, VIP status and server-side subscriptions will not be affected.',
+      icon: Icons.delete_forever_rounded,
+      positiveBtnTxt: isChinese ? '全部删除' : 'Delete all',
+    );
+    if (!confirmed) return;
+
+    await ref.read(profilesNotifierProvider.notifier).deleteProfiles(profiles);
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -67,6 +92,11 @@ class ProfilesModal extends HookConsumerWidget {
                           ),
                           icon: const Icon(Icons.sync_rounded),
                           onPressed: () => startProfilesUpdate(ref),
+                        ),
+                        FilledButton.icon(
+                          label: Text('删除全部', maxLines: 1, overflow: TextOverflow.ellipsis),
+                          icon: const Icon(Icons.delete_forever_rounded),
+                          onPressed: () => _deleteAllProfiles(ref),
                         ),
                       ],
                     ),

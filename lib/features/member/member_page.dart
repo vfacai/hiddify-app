@@ -1468,14 +1468,15 @@ static Future<bool> initializeAndAddAutoFreeProfile(
   final isChinese = ref.read(localePreferencesProvider).name.startsWith('zh');
   Object? failure;
 
-  // 打开不可手动关闭的初始化弹窗；具体动画和动态文字由下方组件负责。
-  final dialogFuture = showDialog<void>(
+  // 持有当前初始化弹窗的独立 Route，结束时只关闭这一个弹窗，
+  // 避免误关闭其他页面或弹窗，也避免初始化弹窗残留。
+  final navigator = Navigator.of(context, rootNavigator: true);
+  final dialogRoute = DialogRoute<void>(
     context: context,
     barrierDismissible: false,
     builder: (_) => AutoFreeProfileLoadingDialog(isChinese: isChinese),
   );
-  // 弹窗由本函数在任务结束时主动关闭，不在这里等待用户关闭。
-  unawaited(dialogFuture);
+  unawaited(navigator.push<void>(dialogRoute));
 
   try {
     // 整个自动获取及添加流程最多等待 30 秒。
@@ -1492,10 +1493,9 @@ static Future<bool> initializeAndAddAutoFreeProfile(
     failure = error;
     debugPrint('自动初始化免费配置失败：$error\\n$stackTrace');
   } finally {
-    // 结束时关闭初始化弹窗。
-    if (context.mounted) {
-      final navigator = Navigator.of(context, rootNavigator: true);
-      if (navigator.canPop()) navigator.pop();
+    // 精确移除本函数创建的初始化弹窗，不影响其上方的其他路由。
+    if (dialogRoute.isActive) {
+      navigator.removeRoute(dialogRoute);
     }
   }
 

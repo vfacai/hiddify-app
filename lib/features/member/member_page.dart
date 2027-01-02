@@ -621,11 +621,12 @@ static Future<bool> _fetchRemoteConfig() async {
     }
   }
 
-  // 3. 默认域名都失败后，再生成当前年份对应的动态域名。
-  final currentYear = DateTime.now().year.toString();
-  final encodedYear = base64Encode(utf8.encode(currentYear))
-      .replaceAll('=', '')
-      .toLowerCase();
+  // 3. 默认域名都失败后，先尝试当前年份的动态域名。
+  // 年份域名全部无法获取配置时，再回退到当前年份+月份。
+  final now = DateTime.now();
+  final currentYear = now.year.toString();
+  final currentYearMonth =
+      '${now.year}${now.month.toString().padLeft(2, '0')}';
 
   const domainSuffixes = [
     '.com',
@@ -635,39 +636,57 @@ static Future<bool> _fetchRemoteConfig() async {
     '.website',
   ];
 
-  final candidateDomains = domainSuffixes
-      .map((suffix) => '$encodedYear$suffix')
-      .toList();
+  Future<bool> probeAndFetchDynamicDomains(
+    String dateValue,
+    String label,
+  ) async {
+    // 与原规则保持一致：UTF-8 标准 Base64、去掉等号、转小写。
+    final encodedValue = base64Encode(utf8.encode(dateValue))
+        .replaceAll('=', '')
+        .toLowerCase();
+    final candidateDomains = domainSuffixes
+        .map((suffix) => '$encodedValue$suffix')
+        .toList();
 
-  debugPrint('开始并发探测动态配置域名：$candidateDomains');
+    debugPrint('开始并发探测动态配置域名（$label）：$candidateDomains');
 
-  final probeResults = await Future.wait(
-    candidateDomains.map(probeRemoteDomain),
-  );
-
-  final validDomains = probeResults
-      .whereType<Map<String, dynamic>>()
-      .toList()
-    ..sort(
-      (left, right) => (left['响应时间'] as int)
-          .compareTo(right['响应时间'] as int),
+    final probeResults = await Future.wait(
+      candidateDomains.map(probeRemoteDomain),
     );
 
-  // 动态域名已通过 HTTPS / HTTP 的 <ok> 检测，按测速结果依次获取配置。
-  for (final domainInfo in validDomains) {
-    final domain = domainInfo['配置地址'] as String;
-    debugPrint('尝试动态配置域名：$domain');
+    final validDomains = probeResults
+        .whereType<Map<String, dynamic>>()
+        .toList()
+      ..sort(
+        (left, right) => (left['响应时间'] as int)
+            .compareTo(right['响应时间'] as int),
+      );
 
-    if (await fetchConfigFromDomain(
-      domain,
-      alreadyValidated: true,
-    )) {
-      return true;
+    // 按 HTTPS 探测响应速度排序，依次尝试获取配置文件。
+    for (final domainInfo in validDomains) {
+      final domain = domainInfo['配置地址'] as String;
+      debugPrint('尝试动态配置域名：$domain');
+
+      if (await fetchConfigFromDomain(
+        domain,
+        alreadyValidated: true,
+      )) {
+        return true;
+      }
     }
+
+    return false;
   }
 
+  if (await probeAndFetchDynamicDomains(currentYear, '当前年份')) {
+    return true;
+  }
 
-  debugPrint('所有远程配置域名均未能获取配置');
+  if (await probeAndFetchDynamicDomains(currentYearMonth, '当前年份+月份')) {
+    return true;
+  }
+
+  debugPrint('年份及年份+月份动态配置域名均未能获取配置');
   return false;
 }
 
@@ -782,51 +801,39 @@ static Future<Map<String, dynamic>?> requestRemoteText(
 static Future<Map<String, dynamic>?> probeRemoteDomain(
   String domain,
 ) async {
-
   final stopwatch = Stopwatch()..start();
 
+  // 只探测 HTTPS，不再回退或请求 HTTP。
+  final configUrl = 'https://$domain';
+  final requestResult = await requestRemoteText('$configUrl/');
 
-  for (final scheme in ['https', 'http']) {
-
-    final configUrl = '$scheme://$domain';
-
-    final requestResult = await requestRemoteText('$configUrl/');
-
-    if (requestResult == null) continue;
-
-
-    final statusCode = requestResult['状态码'] as int;
-
-    final responseBody = requestResult['内容'] as String;
-
-
-    // 检查是否包含 <ok>...</ok>
-    final hasValidMarker = RegExp(
-      r'<ok>[\s\S]*?</ok>',
-    ).hasMatch(responseBody);
-
-
-    if (statusCode == 200 && hasValidMarker) {
-
-      stopwatch.stop();
-
-      debugPrint(
-        '有效域名：$configUrl，响应时间：${stopwatch.elapsedMilliseconds}ms',
-      );
-
-
-      return {
-        '配置地址': configUrl,
-        '响应时间': stopwatch.elapsedMilliseconds,
-      };
-    }
+  if (requestResult == null) {
+    stopwatch.stop();
+    debugPrint('HTTPS 域名无响应：$domain');
+    return null;
   }
 
+  final statusCode = requestResult['状态码'] as int;
+  final responseBody = requestResult['内容'] as String;
+
+  // 检查是否包含 <ok>...</ok>。
+  final hasValidMarker = RegExp(
+    r'<ok>[\s\S]*?</ok>',
+  ).hasMatch(responseBody);
+
+  if (statusCode == 200 && hasValidMarker) {
+    stopwatch.stop();
+    debugPrint(
+      '有效 HTTPS 域名：$configUrl，响应时间：${stopwatch.elapsedMilliseconds}ms',
+    );
+    return {
+      '配置地址': configUrl,
+      '响应时间': stopwatch.elapsedMilliseconds,
+    };
+  }
 
   stopwatch.stop();
-
-  debugPrint('域名无效：$domain');
-
+  debugPrint('HTTPS 域名检测未通过：$domain，状态码：$statusCode');
   return null;
 }
 

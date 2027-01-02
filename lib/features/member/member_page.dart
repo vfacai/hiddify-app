@@ -1027,7 +1027,7 @@ static void parseRemoteConfig(
 
   // 解析公告显示间隔，单位小时；未配置或无效时默认为 0（每次启动可显示）。
   final announcementIntervalValue = configContent
-      .split(RegExp(r'\\r?\\n'))
+      .split(RegExp(r'\r?\n'))
       .map((line) => readConfigValue(line, '显示间隔'))
       .firstWhere((value) => value.isNotEmpty, orElse: () => '');
   announcementDisplayIntervalHours =

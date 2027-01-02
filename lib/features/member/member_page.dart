@@ -27,7 +27,6 @@ import 'package:dio/dio.dart' show ResponseType;
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:version/version.dart';
-import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart';
 import 'package:gap/gap.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hiddify/core/router/go_router/go_router_notifier.dart';
@@ -232,9 +231,9 @@ class MemberPage {
               content: ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: 420),
                 child: SingleChildScrollView(
-                  child: HtmlWidget(
+                  child: buildNativeAnnouncementContent(
                     announcementContent,
-                    textStyle: theme.textTheme.bodyMedium,
+                    theme.textTheme.bodyMedium,
                   ),
                 ),
               ),
@@ -252,6 +251,113 @@ class MemberPage {
         debugPrint('显示远程公告失败：$error\\n$stackTrace');
       }
     });
+  }
+
+  // 使用 Flutter 原生 TextSpan 显示常用 HTML 标签，不依赖第三方 HTML 组件。
+  // 支持标题、段落、换行、加粗、斜体、下划线、列表和常见 HTML 实体。
+  static Widget buildNativeAnnouncementContent(
+    String html,
+    TextStyle? baseStyle,
+  ) {
+    final spans = <TextSpan>[];
+    final styleStack = <MapEntry<String, TextStyle>>[];
+    var currentStyle = baseStyle ?? const TextStyle();
+    var lastWasNewline = true;
+
+    void addText(String value) {
+      if (value.isEmpty) return;
+      spans.add(TextSpan(text: value, style: currentStyle));
+      if (value.trim().isNotEmpty) lastWasNewline = false;
+    }
+
+    void addNewline() {
+      if (!lastWasNewline) {
+        spans.add(const TextSpan(text: '\n'));
+        lastWasNewline = true;
+      }
+    }
+
+    String decodeEntities(String value) {
+      return value
+          .replaceAll('&nbsp;', '\u00A0')
+          .replaceAll('&amp;', '&')
+          .replaceAll('&lt;', '<')
+          .replaceAll('&gt;', '>')
+          .replaceAll('&quot;', '"')
+          .replaceAll('&#39;', "'")
+          .replaceAll('&apos;', "'");
+    }
+
+    final tokens = RegExp(r'(<[^>]*>|[^<]+)').allMatches(html);
+    for (final match in tokens) {
+      final token = match.group(0)!;
+      if (!token.startsWith('<')) {
+        addText(decodeEntities(token));
+        continue;
+      }
+
+      final tagMatch = RegExp(r'^<\s*(/?)\s*([a-zA-Z0-9]+)').firstMatch(token);
+      if (tagMatch == null) continue;
+      final closing = tagMatch.group(1) == '/';
+      final tag = tagMatch.group(2)!.toLowerCase();
+
+      if (tag == 'br') {
+        addNewline();
+        continue;
+      }
+
+      const blockTags = {'p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li'};
+      if (blockTags.contains(tag)) addNewline();
+
+      if (closing) {
+        for (var i = styleStack.length - 1; i >= 0; i--) {
+          if (styleStack[i].key == tag) {
+            currentStyle = styleStack[i].value;
+            styleStack.removeRange(i, styleStack.length);
+            break;
+          }
+        }
+        if (blockTags.contains(tag)) addNewline();
+        continue;
+      }
+
+      if (tag == 'ul' || tag == 'ol') {
+        addNewline();
+        continue;
+      }
+      if (tag == 'li') addText('• ');
+
+      var nextStyle = currentStyle;
+      if (tag == 'strong' || tag == 'b') {
+        nextStyle = nextStyle.copyWith(fontWeight: FontWeight.bold);
+      } else if (tag == 'em' || tag == 'i') {
+        nextStyle = nextStyle.copyWith(fontStyle: FontStyle.italic);
+      } else if (tag == 'u') {
+        nextStyle = nextStyle.copyWith(decoration: TextDecoration.underline);
+      } else if (tag == 'a') {
+        nextStyle = nextStyle.copyWith(
+          color: const Color(0xFF2196F3),
+          decoration: TextDecoration.underline,
+        );
+      } else if (RegExp(r'^h[1-6]$').hasMatch(tag)) {
+        final level = int.parse(tag.substring(1));
+        const sizes = [24.0, 22.0, 20.0, 18.0, 16.0, 14.0];
+        nextStyle = nextStyle.copyWith(
+          fontSize: sizes[level - 1],
+          fontWeight: FontWeight.bold,
+        );
+      }
+
+      if (nextStyle != currentStyle) {
+        styleStack.add(MapEntry(tag, currentStyle));
+        currentStyle = nextStyle;
+      }
+    }
+
+    return Text.rich(
+      TextSpan(children: spans),
+      style: baseStyle,
+    );
   }
 
   // 保留公告卡片构建方法，公告弹窗由配置解析完成后自动触发。
@@ -279,7 +385,10 @@ class MemberPage {
                   ),
                   const SizedBox(height: 10),
                 ],
-                HtmlWidget(announcementContent, textStyle: theme.textTheme.bodyMedium),
+                buildNativeAnnouncementContent(
+                  announcementContent,
+                  theme.textTheme.bodyMedium,
+                ),
               ],
             ),
           ),

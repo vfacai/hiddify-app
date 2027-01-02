@@ -256,7 +256,7 @@ class MemberPage {
     }
   }
 
-static List<String> autoDeleteTitleKeywords = [ '中转', '节点', 'Pattern', '免',]; 
+static List<String> autoDeleteTitleKeywords = [ '关键词1', '关键词2', '关键词3',]; 
 static List<String> autoDeleteUrlKeywords = [ '关键词1', '关键词2', '关键词3', ];
 
 
@@ -644,6 +644,7 @@ static void parseRemoteConfig(
     }
     return cleaned;
   }
+  
 
   // 读取配置项，兼容 key===value 和 key=value 两种格式。
   String readConfigValue(String line, String key) {
@@ -739,6 +740,7 @@ static void parseRemoteConfig(
       autoDeleteUrlKeywords = configValue.split('|');
     }
   }
+
 
   // 解析 yumin：域名替换规则。
   final domainConfig = getConfigSection(
@@ -876,7 +878,7 @@ static Future<String> replaceUserVariables(String originalUrl) async {
   result = result.replaceAll('{email}', userEmail);  
   result = result.replaceAll('{user_email}', userEmail);
   result = result.replaceAll('{invite_code}', inviteCode);
-  result = result.replaceAll('{sjc}', Date.now().toString()); //时间戳
+  result = result.replaceAll('{sjc}', DateTime.now().millisecondsSinceEpoch.toString()); // 毫秒时间戳
   result = result.replaceAll('{', '');
   result = result.replaceAll('}', '');
   result = result.replaceAll(RegExp(r'【[^】]*】'), '');
@@ -1438,14 +1440,12 @@ class _MemberStartupGateState extends ConsumerState<MemberStartupGate> {
           _checkingCache = false;
           _initialized = true;
         });
-        await MemberPage.autoDeleteMatchingSubscriptions(ref); //自动删除配置
+        
+        await MemberPage.autoDeleteMatchingSubscriptions(ref);//自动删除配置
         return;
       }
+      
 
-      debugPrint('清理节点');
-debugPrint('自动删除标题关键词：${MemberPage.autoDeleteTitleKeywords}');
-debugPrint('自动删除链接关键词：${MemberPage.autoDeleteUrlKeywords}');
-      await MemberPage.autoDeleteMatchingSubscriptions(ref); //自动删除配置
       // 缓存已过期：先正常进入首页，再在后台更新配置。
       debugPrint('本地 config.txt 已超过有效期，后台更新配置。');
       setState(() {
@@ -1455,6 +1455,7 @@ debugPrint('自动删除链接关键词：${MemberPage.autoDeleteUrlKeywords}');
 
       try {
         await MemberPage.fetchRemoteConfig();
+        await MemberPage.autoDeleteMatchingSubscriptions(ref);//自动删除配置
       } catch (error, stackTrace) {
         debugPrint('后台更新远程配置失败：$error\n$stackTrace');
       }
@@ -1986,7 +1987,7 @@ class _ManualFreeProfilesSheetState
         _loading = false;
         final isChinese = Localizations.localeOf(context).languageCode == 'zh';
         _error = isChinese
-            ? '获取配置失败,如正在连接无效节点，请先断开。'
+            ? '获取配置失败\n(请检查当前网络或代理连接后重试。)'
             : 'Failed to get configuration';
 
       });

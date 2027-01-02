@@ -116,6 +116,103 @@ class MemberPage {
   static String userEmail = '';
   static String inviteCode = '';
 
+  // 首页公告配置，由远程 config.txt 控制。
+  static bool announcementEnabled = false;
+  static String announcementTitle = '';
+  static String announcementContent = '';
+  // 多个版本条件使用 | 分隔；同一组条件必须全部满足。
+  static List<String> announcementVersionConditions = [];
+  static Future<String>? _appVersionFuture;
+
+  // 自动识别公告内容是否为 Base64；普通 HTML / 文本保持原样。
+  static String decodeAnnouncementContentIfBase64(String content) {
+    final original = content.trim();
+    if (original.isEmpty || RegExp(r'<[a-zA-Z][^>]*>').hasMatch(original)) return original;
+    var encoded = original.replaceAll(RegExp(r'\s+'), '');
+    if (encoded.isEmpty || !RegExp(r'^[A-Za-z0-9+/_-]*={0,2}$').hasMatch(encoded)) return original;
+    try {
+      encoded = encoded.replaceAll('-', '+').replaceAll('_', '/');
+      while (encoded.length % 4 != 0) { encoded += '='; }
+      final decoded = utf8.decode(base64Decode(encoded), allowMalformed: false).trim();
+      if (decoded.isEmpty) return original;
+      final controlCharacters = decoded.runes.where(
+        (rune) => (rune < 32 && rune != 9 && rune != 10 && rune != 13) || rune == 127,
+      ).length;
+      return controlCharacters == 0 ? decoded : original;
+    } catch (error) {
+      debugPrint('公告内容不是有效 Base64，按原文处理：$error');
+      return original;
+    }
+  }
+
+  // 比较 SemVer 版本条件；多个条件用 | 分隔，所有条件都满足时才显示公告。
+  static bool isAnnouncementVisibleForVersion(String appVersion) {
+    if (announcementVersionConditions.isEmpty) return true;
+    try {
+      final current = Version.parse(appVersion.trim());
+      for (final rawCondition in announcementVersionConditions) {
+        final condition = rawCondition.trim();
+        if (condition.isEmpty) continue;
+        final match = RegExp(
+          r'^(>=|<=|>|<|=)?\s*(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$',
+        ).firstMatch(condition);
+        if (match == null) {
+          debugPrint('公告版本条件格式无效：$condition');
+          return false;
+        }
+        final operator = match.group(1) ?? '=';
+        final target = Version.parse(match.group(2)!);
+        final matched = switch (operator) {
+          '<' => current < target,
+          '>' => current > target,
+          '<=' => current <= target,
+          '>=' => current >= target,
+          '=' => current == target,
+          _ => false,
+        };
+        if (!matched) return false;
+      }
+      return true;
+    } catch (error) {
+      debugPrint('公告版本比较失败：$error');
+      return false;
+    }
+  }
+
+  // 首页调用此方法即可显示公告；公告关闭或版本不匹配时自动隐藏。
+  static Widget buildAnnouncementWidget(BuildContext context) {
+    if (!announcementEnabled || announcementContent.trim().isEmpty) return const SizedBox.shrink();
+    _appVersionFuture ??= PackageInfo.fromPlatform().then((info) => info.version);
+    return FutureBuilder<String>(
+      future: _appVersionFuture,
+      builder: (context, snapshot) {
+        if (!snapshot.hasData || !isAnnouncementVisibleForVersion(snapshot.data!)) {
+          return const SizedBox.shrink();
+        }
+        final theme = Theme.of(context);
+        return Card(
+          margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (announcementTitle.trim().isNotEmpty) ...[
+                  Text(
+                    announcementTitle,
+                    style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 10),
+                ],
+                HtmlWidget(announcementContent, textStyle: theme.textTheme.bodyMedium),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   // 远程配置控制个人中心入口；没有配置项时默认隐藏。
   static bool showMemberCenter = false;
   static final StreamController<bool> _memberCenterVisibilityController =
@@ -683,6 +780,40 @@ static void parseRemoteConfig(
       .firstWhere((value) => value.isNotEmpty, orElse: () => '')
       .toLowerCase();
   showLogs = logsValue == 'true';
+
+  // 解析首页公告配置；支持 HTML 和自动识别的 Base64 内容。
+  final announcementEnabledValue = configContent
+      .split(RegExp(r'\r?\n'))
+      .map((line) => readConfigValue(line, '公告开关'))
+      .firstWhere((value) => value.isNotEmpty, orElse: () => '')
+      .toLowerCase();
+  announcementEnabled = announcementEnabledValue == 'true';
+
+  announcementTitle = configContent
+      .split(RegExp(r'\r?\n'))
+      .map((line) => readConfigValue(line, '公告标题'))
+      .firstWhere((value) => value.isNotEmpty, orElse: () => '');
+
+  final rawAnnouncementContent = configContent
+      .split(RegExp(r'\r?\n'))
+      .map((line) => readConfigValue(line, '公告内容'))
+      .firstWhere((value) => value.isNotEmpty, orElse: () => '');
+  announcementContent = decodeAnnouncementContentIfBase64(rawAnnouncementContent);
+
+  final versionConditionValue = configContent
+      .split(RegExp(r'\r?\n'))
+      .map((line) => readConfigValue(line, '显示版本'))
+      .firstWhere((value) => value.isNotEmpty, orElse: () => '');
+  announcementVersionConditions = versionConditionValue
+      .split('|')
+      .map((condition) => condition.trim())
+      .where((condition) => condition.isNotEmpty)
+      .toList();
+
+  debugPrint('公告开关：$announcementEnabled');
+  debugPrint('公告标题：$announcementTitle');
+  debugPrint('公告版本条件：$announcementVersionConditions');
+
 
 
   // 解析注册模式，未配置时默认使用 A 普通邮箱注册。

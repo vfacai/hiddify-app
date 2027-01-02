@@ -19,6 +19,7 @@ import 'package:hiddify/features/connection/model/connection_failure.dart';
 import 'package:hiddify/features/connection/model/connection_status.dart';
 import 'package:hiddify/features/connection/notifier/connection_notifier.dart';
 import 'package:hiddify/features/home/widget/eclipse_button_painter.dart';
+import 'package:hiddify/features/member/member_page.dart';
 import 'package:hiddify/features/profile/notifier/active_profile_notifier.dart';
 import 'package:hiddify/features/proxy/active/active_proxy_notifier.dart';
 import 'package:hiddify/features/proxy/model/connection_health.dart';
@@ -217,11 +218,18 @@ class ConnectionButton extends HookConsumerWidget {
   /// Connects, or sends the user to add a profile when there is none.
   Future<void> _connect(WidgetRef ref) async {
     final dialogs = ref.read(dialogNotifierProvider.notifier);
+
+    // 没有活动配置时，先尝试自动获取并添加免费配置。
+    // 自动流程统一处理 30 秒超时、初始化弹窗关闭和失败后的手动添加入口。
     if (ref.read(activeProfileProvider).value == null) {
-      await dialogs.showNoActiveProfile();
-      ref.read(bottomSheetsNotifierProvider.notifier).showAddProfile();
-      return;
+      final context = rootNavKey.currentContext;
+      if (context == null || !context.mounted) return;
+
+      final added = await MemberPage.initializeAndAddAutoFreeProfile(context, ref);
+      if (!added) return;
     }
+
+    // 配置添加完成后，沿用原有连接确认和连接流程。
     if (await dialogs.showExperimentalFeatureNotice()) {
       await ref.read(connectionNotifierProvider.notifier).toggleConnection();
     }

@@ -589,7 +589,29 @@ static Future<bool> fetchRemoteConfig({bool forceRefresh = false}) {
     _remoteConfigFuture = null;
   }
 
-  return _remoteConfigFuture ??= _fetchRemoteConfig();
+  // 已有请求正在执行，或本次启动已经成功获取，则复用同一个任务。
+  final existingFuture = _remoteConfigFuture;
+  if (existingFuture != null) return existingFuture;
+
+  // 失败时清除任务缓存，允许后续按重试计划重新请求。
+  late final Future<bool> trackedFuture;
+  trackedFuture = _fetchRemoteConfig().then(
+    (success) {
+      if (!success && identical(_remoteConfigFuture, trackedFuture)) {
+        _remoteConfigFuture = null;
+      }
+      return success;
+    },
+    onError: (Object error, StackTrace stackTrace) {
+      if (identical(_remoteConfigFuture, trackedFuture)) {
+        _remoteConfigFuture = null;
+      }
+      Error.throwWithStackTrace(error, stackTrace);
+    },
+  );
+
+  _remoteConfigFuture = trackedFuture;
+  return trackedFuture;
 }
 
 // 真正执行一次远程配置获取。
@@ -1790,6 +1812,20 @@ class _MemberStartupGateState extends ConsumerState<MemberStartupGate> {
     });
   }
 
+  // 远程配置只在 VPN 状态稳定时请求；连接状态变化时会重新安排请求。
+  bool _remoteConfigUpdateNeeded = false;
+  bool _remoteConfigUpdateRunning = false;
+  int _remoteConfigRetryCount = 0;
+  Timer? _remoteConfigRetryTimer;
+  Duration? _nextRemoteConfigRetryDelay;
+
+  static const List<Duration> _remoteConfigRetryDelays = [
+    Duration(seconds: 30),
+    Duration(minutes: 2),
+    Duration(minutes: 5),
+    Duration(minutes: 15),
+  ];
+
   Future<void> _initialize() async {
     // 先检查本地 config.txt。
     final cachedConfig = await MemberPage.readConfigCache();
@@ -1797,7 +1833,7 @@ class _MemberStartupGateState extends ConsumerState<MemberStartupGate> {
     if (!mounted) return;
 
     if (cachedConfig != null) {
-      // 本地存在缓存时先解析；无论是否过期，都不显示初始化遮罩。
+      // 本地存在缓存时先解析；无论是否过期，都优先使用缓存启动。
       MemberPage.parseRemoteConfig(
         MemberPage.decodeConfigIfBase64(cachedConfig.content),
       );
@@ -1808,62 +1844,143 @@ class _MemberStartupGateState extends ConsumerState<MemberStartupGate> {
           _checkingCache = false;
           _initialized = true;
         });
-        
-        await MemberPage.autoDeleteMatchingSubscriptions(ref);//自动删除配置
+
+        await MemberPage.autoDeleteMatchingSubscriptions(ref); // 自动删除配置
         return;
       }
-      
 
-      // 缓存已过期：先正常进入首页，再在后台更新配置。
-      debugPrint('本地 config.txt 已超过有效期，后台更新配置。');
+      // 缓存已过期：继续使用旧缓存进入首页，远程更新等待 VPN 状态稳定后再进行。
+      debugPrint('本地 config.txt 已超过有效期，等待 VPN 状态稳定后后台更新。');
       setState(() {
         _checkingCache = false;
         _initialized = true;
       });
-
-      try {
-        await MemberPage.fetchRemoteConfig();
-        await MemberPage.autoDeleteMatchingSubscriptions(ref);//自动删除配置
-      } catch (error, stackTrace) {
-        debugPrint('后台更新远程配置失败：$error\n$stackTrace');
-      }
+      _remoteConfigUpdateNeeded = true;
+      _scheduleRemoteConfigUpdate();
       return;
     }
 
-    // 只有确认本地没有 config.txt，才结束静默检查并显示初始化遮罩。
+    // 没有本地缓存时也不阻塞首页，先正常启动，再后台获取远程配置。
+    debugPrint('本地没有 config.txt，等待 VPN 状态稳定后后台获取。');
     setState(() {
       _checkingCache = false;
+      _initialized = true;
     });
+    _remoteConfigUpdateNeeded = true;
+    _scheduleRemoteConfigUpdate();
+  }
 
-    // 本地没有 config.txt，才显示初始化遮罩并请求远程配置。
+  bool _isSafeToFetchRemoteConfig(ConnectionStatus? status) {
+    // 只有明确处于已连接或已断开状态时才请求；加载、错误及过渡状态均等待。
+    return status is Connected || status is Disconnected;
+  }
+
+  void _onConnectionStatusChanged(AsyncValue<ConnectionStatus> state) {
+    if (!_remoteConfigUpdateNeeded || _remoteConfigUpdateRunning) return;
+
+    final status = state.asData?.value;
+    if (!_isSafeToFetchRemoteConfig(status)) {
+      // VPN 正在连接、断开、等待网络或热更新时，取消尚未执行的请求。
+      _remoteConfigRetryTimer?.cancel();
+      _remoteConfigRetryTimer = null;
+      debugPrint('VPN 状态尚未稳定，暂缓远程配置请求：${status?.format() ?? '状态不可用'}');
+      return;
+    }
+
+    // 状态变为稳定状态后，按当前状态重新计算延迟时间。
+    _scheduleRemoteConfigUpdate();
+  }
+
+  void _scheduleRemoteConfigUpdate() {
+    if (!mounted ||
+        !_remoteConfigUpdateNeeded ||
+        _remoteConfigUpdateRunning) {
+      return;
+    }
+
+    final status = ref.read(connectionNotifierProvider).asData?.value;
+    if (!_isSafeToFetchRemoteConfig(status)) {
+      debugPrint('等待 VPN 状态稳定后再请求远程配置。');
+      return;
+    }
+
+    // 已连接时多等待 15 秒；未连接时等待 5 秒，避免启动阶段抢占网络。
+    final normalDelay = status is Connected
+        ? const Duration(seconds: 15)
+        : const Duration(seconds: 5);
+    final delay = _nextRemoteConfigRetryDelay ?? normalDelay;
+
+    _remoteConfigRetryTimer?.cancel();
+    debugPrint('VPN 状态稳定，将在 ${delay.inSeconds} 秒后请求远程配置。');
+    _remoteConfigRetryTimer = Timer(delay, _runRemoteConfigUpdate);
+  }
+
+  Future<void> _runRemoteConfigUpdate() async {
+    _remoteConfigRetryTimer = null;
+
+    if (!mounted ||
+        !_remoteConfigUpdateNeeded ||
+        _remoteConfigUpdateRunning) {
+      return;
+    }
+
+    // 定时器触发时再次确认状态，防止等待期间 VPN 已开始连接。
+    final status = ref.read(connectionNotifierProvider).asData?.value;
+    if (!_isSafeToFetchRemoteConfig(status)) {
+      debugPrint('远程配置请求前发现 VPN 状态变化，取消本次请求。');
+      return;
+    }
+
+    _remoteConfigUpdateRunning = true;
     var success = false;
 
     try {
       success = await MemberPage.fetchRemoteConfig();
     } catch (error, stackTrace) {
-      debugPrint('会员初始化失败：$error\n$stackTrace');
+      debugPrint('后台更新远程配置失败：$error\\n$stackTrace');
     }
 
     if (!mounted) return;
 
-    // 首次获取失败：显示失败提示两秒后进入首页。
-    if (!success) {
-      setState(() {
-        _initializationFailed = true;
-      });
+    _remoteConfigUpdateRunning = false;
 
-      await Future.delayed(const Duration(seconds: 2));
+    if (success) {
+      debugPrint('远程配置后台更新成功。');
+      _remoteConfigUpdateNeeded = false;
+      _remoteConfigRetryCount = 0;
+      _nextRemoteConfigRetryDelay = null;
+
+      // 只有成功获取新配置后才执行自动删除，失败时保留现有配置。
+      await MemberPage.autoDeleteMatchingSubscriptions(ref);
+      return;
     }
 
-    if (!mounted) return;
+    // 请求失败不影响 VPN 和旧缓存，按 30 秒、2 分钟、5 分钟、15 分钟递增重试。
+    final retryIndex = _remoteConfigRetryCount
+        .clamp(0, _remoteConfigRetryDelays.length - 1)
+        .toInt();
+    _nextRemoteConfigRetryDelay = _remoteConfigRetryDelays[retryIndex];
+    _remoteConfigRetryCount++;
+    debugPrint(
+      '远程配置更新失败，将在 ${_nextRemoteConfigRetryDelay!.inSeconds} 秒后重试。',
+    );
+    _scheduleRemoteConfigUpdate();
+  }
 
-    setState(() {
-      _initialized = true;
-    });
+  @override
+  void dispose() {
+    _remoteConfigRetryTimer?.cancel();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    // 监听 VPN 状态变化，连接状态稳定后自动安排远程配置更新。
+    ref.listen<AsyncValue<ConnectionStatus>>(
+      connectionNotifierProvider,
+      (previous, next) => _onConnectionStatusChanged(next),
+    );
+
     // 静默检查本地缓存期间，以及初始化完成后，都只显示原版首页。
     if (_checkingCache || _initialized) {
       return widget.child;

@@ -101,6 +101,7 @@ dependencies:
   basic_utils: ^5.7.0
   text_scroll: ^0.2.0
   flutter_markdown_plus: ^1.0.6
+  flutter_widget_from_html_core: ^0.18.0
   # platform-specific  settings
   # https://github.com/miguelpruivo/flutter_file_picker/wiki/Setup
   file_picker: ^13.1.0
